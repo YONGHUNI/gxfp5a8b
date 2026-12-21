@@ -45,3 +45,28 @@ nix develop -c python3 tools/check_libfprint_support.py
 libfprint 1.94.100과 1.94.9+tod1의 내장 드라이버 모두 goodixmoc의 장치 타입은 USB였다. SPI 등록 테이블에 직접 쓴 ID는 ELAN7001과 ELAN70A1이었다. GXFP5A8B, GF3268 및 GM168SEC 문자열은 두 트리의 드라이버 C 소스와 헤더에서 발견되지 않았다.
 
 도구는 소스 텍스트만 읽는다. 주석도 검색되며 매크로가 조합한 값, 런타임 탐지, 외부 TOD 모듈은 판정할 수 없다. 검색 결과가 생기면 해당 드라이버의 장치 등록, 지원 펌웨어와 최초 설정의 영구 변경 여부를 따로 검토한다. 이 검사만으로 실기기 접근을 활성화하지 않는다.
+
+## 외부 Goodix TOD 패키지와 SPI 구현
+
+flake.lock의 nixpkgs에서 두 OEM 패키지의 배포 메타데이터를 직접 대조했다. 검사 도구는 공유 라이브러리를 로드하지 않고, 패키지의 설치 스크립트도 실행하지 않는다.
+
+| 후보 | 확인한 대상 | GXFP5A8B에 대한 판단 |
+| --- | --- | --- |
+| [53xc 0.0.6](https://github.com/NixOS/nixpkgs/blob/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6/pkgs/by-name/li/libfprint-2-tod1-goodix/package.nix) | OEM 소스 882735c의 udev와 debian/modaliases 모두 USB 27c6:530c, 533c, 538c, 5840 | SPI 등록 근거 없음 |
+| [Lenovo 550a 0.0.9](https://github.com/NixOS/nixpkgs/blob/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6/pkgs/by-name/li/libfprint-2-tod1-goodix-550a/package.nix) | Debian control은 GF3258WN2 전용으로 설명한다. 활성 udev 규칙은 USB 27c6:550a만 지정한다. | 센서와 버스가 다름 |
+| [berkekbgz SPI 지원표](https://github.com/berkekbgz/libfprint-goodix-spi/blob/main/docs/SUPPORTED_DEVICES.md) | GDIX51C0에서 SPI와 TLS-PSK 사용 | 비슷한 전송 구조만 확인했다. GXFP5A8B 인증과 Windows 페어링 보존 근거 없음 |
+
+현재 두 OEM 모듈은 설치 후보에서 제외한다. 다른 배포본이나 바이너리 내부 기능까지 판정한 것은 아니다. SPI 후보는 펌웨어 일치와 최초 사용 때 기존 인증 상태 보존을 따로 입증해야 한다.
+
+### OEM 메타데이터 재현
+
+프로젝트 devShell에서 다음 명령으로 고정된 원본 두 개를 가져온다. 최초 실행에는 다운로드가 필요하다. 저장소에 OEM 파일을 복사하지 않는다.
+
+```sh
+pkgs=github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6
+goodix=$(nix build --no-link --print-out-paths "$pkgs#libfprint-2-tod1-goodix.src")
+lenovo=$(nix build --no-link --print-out-paths "$pkgs#libfprint-2-tod1-goodix-550a.src")
+python3 tools/check_goodix_oem.py "$goodix" "$lenovo"
+```
+
+이 도구는 위 두 버전의 파일 구조와 단일 행 규칙 전용이다. 주석은 무시하고, 예상하지 못한 활성 규칙이나 서로 다른 장치 목록이 나오면 수동 검토를 위해 중단한다.
