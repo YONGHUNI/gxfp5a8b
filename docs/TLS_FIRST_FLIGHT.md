@@ -84,3 +84,9 @@ python3 tools/check_goodix_oem.py "$goodix" "$lenovo"
 3. 서버의 첫 응답 이후 연결이 끊겼을 때 시간 초과와 정상 종료 절차가 문서화되어 있는가?
 
 첫 응답 전송만으로 위 세 항목을 판별할 수 없다. 지원 경로가 확인되면 그 인터페이스의 종료 절차를 먼저 검토한다.
+
+### Windows 부팅으로 확인할 수 있는 범위
+
+- Microsoft의 [장치 기능 비트](https://learn.microsoft.com/en-us/windows/win32/secbiomet/winbio-capability-constants), [WinBioGetProperty](https://learn.microsoft.com/en-us/windows/win32/api/winbio/nf-winbio-winbiogetproperty), [확장 센서 정보](https://learn.microsoft.com/en-us/windows/win32/secbiomet/winbio-extended-sensor-info)에 문서화된 항목에서는 독립적인 TLS 호스트 페어링 수를 조회하는 속성을 찾지 못했다. 암호화 기능이나 여러 지문 등록 지원 여부로 키 슬롯 수를 판정하지 않는다.
+- 다음에 Windows를 정상 부팅할 때 재등록 없이 기존 지문으로 잠금 해제가 되는지 확인하면 현재 등록의 동작 기준을 얻을 수 있다. PIN을 요구한 경우와 센서 오류를 구분한다. 이 관찰만으로 내부 재페어링 여부는 판별할 수 없다.
+- 지금까지 Linux는 실제 TLS 응답을 보내지 않았다. 따라서 Windows에서 기존 지문이 정상 작동해도 두 운영체제가 독립적으로 센서 인증을 완료한 사례로 집계하지 않는다.
