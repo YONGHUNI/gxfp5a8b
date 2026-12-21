@@ -13,10 +13,10 @@
 ## 재현과 결과
 
 ```sh
-nix develop -c python3 -m pytest -q tests/test_c_capture.py tests/test_c_session.py tests/test_c_tls_provider.py
+nix develop -c python3 -m pytest -q tests/unit/test_c_capture.py tests/integration/test_c_session.py tests/integration/test_c_tls_provider.py
 ```
 
-tests/test_c_session.py에서 한 모의 TLS 세션 안에 기준용 세 장과 비교용 세 장을 전송한다. 클라이언트가 만든 암호화 레코드를 B0/B2로 분할하고 C 코드가 수신하고 디코딩한 모든 픽셀을 검사한다. USB 비교 형식 80×64와 SPI 비교 형식 64×80에 대해 서버의 개별 전송과 묶음 전송을 모두 확인한다.
+tests/integration/test_c_session.py에서 한 모의 TLS 세션 안에 기준용 세 장과 비교용 세 장을 전송한다. 클라이언트가 만든 암호화 레코드를 B0/B2로 분할하고 C 코드가 수신하고 디코딩한 모든 픽셀을 검사한다. USB 비교 형식 80×64와 SPI 비교 형식 64×80에 대해 서버의 개별 전송과 묶음 전송을 모두 확인한다.
 
 | 합성 입력 | 측정한 변화 폭 |
 | --- | --- |

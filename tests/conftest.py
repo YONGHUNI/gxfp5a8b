@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from tools.goodix_tls_engine import GoodixTlsServer
+from research.goodix_tls_engine import GoodixTlsServer
 
 
 @pytest.fixture(scope="session")

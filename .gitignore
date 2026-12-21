@@ -43,3 +43,17 @@ result-*
 /.aws/
 /.agents/
 /.codex/
+
+# Local caches, dumps and vendor artifacts
+.pytest_cache/
+core
+core.*
+*.dmp
+*.dll
+*.exe
+*.cab
+*.pcapng
+*.der
+*.pfx
+*.p12
+*.so

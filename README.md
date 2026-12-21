@@ -2,7 +2,7 @@
 
 Experimental SPI fingerprint reader research for the LG Gram 14Z990-GR5DK.
 The goal is Linux fingerprint enrollment and verification alongside Windows Hello.
-[한국어 연구 요약 및 미해결 문제](docs/SHARE_CONTEXT.md)
+[한국어 문서 목차](docs/README.md) · [현재 상태](docs/STATUS.md) · [실행 계획](docs/PLAN.md)
 
 **This is an offline development snapshot. It cannot authenticate a user.**
 The sensor sent a TLS ClientHello. An authenticated session on the physical
@@ -34,11 +34,12 @@ access to fetch dependencies. Run as an ordinary user from the repository root.
 
 ```sh
 nix develop -c python3 -m pytest -q tests/
-nix develop -c bash driver/check-build.sh
+nix develop -c bash tests/check-build.sh
+nix develop -c bash tests/check-tod.sh
 ```
 
-The second command copies the pinned libfprint source to a temporary directory,
-builds the experimental driver and runs unit tests without installing it.
+The build checks use temporary copies of libfprint and its TOD variant.
+See [test instructions](tests/README.md) for dependencies and scope.
 The virtual enrollment test uses synthetic images in memory.
 
 ## Safety and scope
@@ -55,10 +56,15 @@ ACPI ID, firmware version and non-sensitive driver metadata.
 
 ## Source map
 
-- `driver/gx-transport.c` and `driver/gx-linux.c` implement identification and the Linux backend.
-- `driver/gx-hello.c`, `driver/gx-tls*.c` and `tools/goodix_tls*.py` cover offline TLS experiments.
-- `driver/gx-capture.c` and `driver/test-enroll.c` exercise synthetic imaging and enrollment.
-- `tests/` compares C and Python behavior and checks error handling.
+| Directory | Contents |
+| --- | --- |
+| [driver](driver/) | C transport, TLS, capture and libfprint registration |
+| [tools](tools/) | Diagnostics, metadata inspection and diagnostic builds |
+| [tests](tests/README.md) | Unit tests, integration checks and mock client |
+| [research](research/README.md) | Reference TLS server and OEM compatibility checks |
+| [docs](docs/README.md) | Hardware observations, risks, decisions and next steps |
+
+Use phase branches for development. Merge reviewed changes into `main` with a public [status update](docs/STATUS.md). Keep raw research notes local.
 
 This snapshot excludes local history, raw captures, kernel diagnostics and
 superseded hardware probes. No project-wide license has been selected.

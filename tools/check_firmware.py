@@ -144,7 +144,7 @@ def load_c_firmware():
 def load_c_chip():
     worker = sensor.ROOT / "driver/.build/gx-chip"
     if worker.is_symlink() or not worker.is_file() or not os.access(worker, os.X_OK):
-        raise RuntimeError("Build the C chip checker with driver/build-chip.sh first")
+        raise RuntimeError("Build the C chip checker with tools/build-chip.sh first")
 
     def run():
         print("C: E5/A8, CPU check, one A2 reset, 82 chip check", flush=True)

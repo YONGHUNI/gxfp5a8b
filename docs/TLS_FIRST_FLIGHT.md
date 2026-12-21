@@ -21,7 +21,7 @@
 ## 오프라인 재현
 
 ```sh
-nix develop -c python3 -m pytest -q tests/test_c_session.py tests/test_tls_interop.py tests/test_goodix_tls_probe.py
+nix develop -c python3 -m pytest -q tests/integration/test_c_session.py tests/integration/test_tls_interop.py tests/integration/test_goodix_tls_probe.py
 ```
 
 Mbed TLS 클라이언트와 C OpenSSL 서버는 합성 자격 증명을 사용한다. GX_MBEDTLS_SRC가 없으면 독립 클라이언트 시험이 건너뛰어진다. 실기기에서 관측된 ACK 01과 03은 모두 비트 0이 설정돼 있다. 비트 1의 의미는 미확인이다.
@@ -39,7 +39,7 @@ Mbed TLS 클라이언트와 C OpenSSL 서버는 합성 자격 증명을 사용�
 ### 고정된 libfprint 소스 재검사
 
 ```sh
-nix develop -c python3 tools/check_libfprint_support.py
+nix develop -c python3 research/check_libfprint_support.py
 ```
 
 libfprint 1.94.100과 1.94.9+tod1의 내장 드라이버 모두 goodixmoc의 장치 타입은 USB였다. SPI 등록 테이블에 직접 쓴 ID는 ELAN7001과 ELAN70A1이었다. GXFP5A8B, GF3268 및 GM168SEC 문자열은 두 트리의 드라이버 C 소스와 헤더에서 발견되지 않았다.
@@ -66,7 +66,7 @@ flake.lock의 nixpkgs에서 두 OEM 패키지의 배포 메타데이터를 직�
 pkgs=github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6
 goodix=$(nix build --no-link --print-out-paths "$pkgs#libfprint-2-tod1-goodix.src")
 lenovo=$(nix build --no-link --print-out-paths "$pkgs#libfprint-2-tod1-goodix-550a.src")
-python3 tools/check_goodix_oem.py "$goodix" "$lenovo"
+python3 research/check_goodix_oem.py "$goodix" "$lenovo"
 ```
 
 이 도구는 위 두 버전의 파일 구조와 단일 행 규칙 전용이다. 주석은 무시하고, 예상하지 못한 활성 규칙이나 서로 다른 장치 목록이 나오면 수동 검토를 위해 중단한다.
@@ -135,7 +135,7 @@ LG Gram 14Z990-GR5DK에서 사용자가 PowerShell 모의 시험 통과 후 [읽
 
 이 설치에서는 공개 INF와 다른 WinBio 구성이나 ESS 지원 표시를 찾지 못했다. INF 일치만으로 설치된 모든 바이너리의 일치 여부를 판단할 수 없다. 구성 0 하나에서 센서의 TLS 키 슬롯 수를 추론할 수 없다. 이 검사는 Windows Hello 지문 대조나 Linux 센서 인증을 수행하지 않았다.
 
-PowerShell 7의 모의 시험은 `pwsh -NoProfile -File tests/test_windows_pairing_info.ps1`로 실행한다.
+PowerShell 7의 모의 시험은 `pwsh -NoProfile -File tests/unit/test_windows_pairing_info.ps1`로 실행한다.
 
 ## 칩 이름과 펌웨어 계열을 나눠 비교한 결과
 
@@ -158,7 +158,7 @@ PowerShell 7의 모의 시험은 `pwsh -NoProfile -File tests/test_windows_pairi
 - 세션 생성 성공 이후 엔진 문맥의 정리는 세션이 담당한다. 종료 콜백은 한 번만 실행한다. 인증 실패 시 다른 키, 다른 엔진, 센서 재설정 또는 재페어링을 시도하지 않는다.
 
 ```sh
-nix develop -c python3 -m pytest -q tests/test_session_engine.py tests/test_c_session.py tests/test_tls_interop.py
+nix develop -c python3 -m pytest -q tests/integration/test_session_engine.py tests/integration/test_c_session.py tests/integration/test_tls_interop.py
 ```
 
 첫 구현 검증에는 Python ssl 기반 GoodixTlsServer와 합성 키를 사용했다. 키 불일치, 잘못된 완료 응답, 길이 초과, 레코드 변조와 문맥 해제도 시험한다. Python ssl 역시 OpenSSL을 사용한다. 이후 별도 Mbed TLS 클라이언트로 기존 C 서버와 Python 세션 엔진을 모두 시험했다.
