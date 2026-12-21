@@ -5,25 +5,63 @@
 #include <openssl/crypto.h>
 
 struct gx_session {
-    struct gx_tls *tls;
+    struct gx_session_engine engine;
+    void *ctx;
+    size_t remaining;
     struct gx_capture capture;
     bool ready;
     uint8_t wire[16384];
     size_t used;
 };
 
-struct gx_session *gx_session_new(gx_psk_provider provider, void *ctx)
+struct gx_session *gx_session_new_engine(const struct gx_session_engine *engine, void *ctx)
 {
-    if (!provider)
+    if (!ctx || !engine || !engine->handshake || !engine->pull ||
+        !engine->read || !engine->destroy)
         return NULL;
     struct gx_session *s = calloc(1, sizeof *s);
-    if (!s)
-        return NULL;
-    s->tls = gx_tls_new_with_provider(provider, ctx);
-    if (!s->tls) {
-        free(s);
-        return NULL;
+    if (s) {
+        s->engine = *engine;
+        s->ctx = ctx;
+        s->remaining = 65536;
     }
+    return s;
+}
+
+static int tls_handshake(void *ctx, const uint8_t *data, size_t len)
+{
+    int rc = gx_tls_feed(ctx, data, len);
+    return rc ? rc : gx_tls_advance(ctx);
+}
+
+static int tls_pull(void *ctx, uint8_t *out, size_t capacity)
+{
+    return gx_tls_pull(ctx, out, capacity);
+}
+
+static int tls_read(void *ctx, const uint8_t *record, size_t len,
+                    uint8_t *out, size_t capacity)
+{
+    return gx_tls_read_record(ctx, record, len, out, capacity);
+}
+
+static void tls_destroy(void *ctx)
+{
+    gx_tls_free(ctx);
+}
+
+struct gx_session *gx_session_new(gx_psk_provider provider, void *ctx)
+{
+    static const struct gx_session_engine openssl = {
+        .handshake = tls_handshake, .pull = tls_pull,
+        .read = tls_read, .destroy = tls_destroy,
+    };
+    struct gx_tls *tls = gx_tls_new_with_provider(provider, ctx);
+    if (!tls)
+        return NULL;
+    struct gx_session *s = gx_session_new_engine(&openssl, tls);
+    if (!s)
+        gx_tls_free(tls);
     return s;
 }
 
@@ -35,8 +73,11 @@ void gx_session_cancel(struct gx_session *s)
     OPENSSL_cleanse(s->wire, sizeof s->wire);
     s->used = 0;
     gx_capture_cancel(&s->capture);
-    gx_tls_free(s->tls);
-    s->tls = NULL;
+    if (s->ctx) {
+        void *ctx = s->ctx;
+        s->ctx = NULL;
+        s->engine.destroy(ctx);
+    }
 }
 
 void gx_session_free(struct gx_session *s)
@@ -45,33 +86,46 @@ void gx_session_free(struct gx_session *s)
     free(s);
 }
 
+struct step_input {
+    struct gx_session *session;
+    bool authenticated;
+};
+
+static int handshake(void *opaque, const uint8_t *data, size_t len)
+{
+    struct step_input *step = opaque;
+    struct gx_session *s = step->session;
+    if (len > s->remaining)
+        return -EMSGSIZE;
+    s->remaining -= len;
+    int state = s->engine.handshake(s->ctx, data, len);
+    step->authenticated = state == 1;
+    return state < 0 ? state : state > 1 ? -EPROTO : 0;
+}
+
 int gx_session_step(struct gx_session *s, const struct gx_io *io, bool batch)
 {
-    if (!s || !s->tls)
+    if (!s || !s->ctx)
         return -ECANCELED;
     if (s->ready)
         return -EALREADY;
-    int rc = gx_tls_receive(s->tls, io);
+    struct step_input step = { .session = s };
+    int rc = gx_read_tls_packet(io, &step, handshake);
     if (rc)
         goto stop;
-    int state = gx_tls_advance(s->tls);
-    if (state < 0) {
-        rc = state;
-        goto stop;
-    }
-    rc = gx_tls_flush(s->tls, io, batch);
+    rc = gx_flush_handshake(s->ctx, s->engine.pull, io, batch, step.authenticated);
     if (rc)
         goto stop;
-    s->ready = state == 1;
-    return state;
+    s->ready = step.authenticated;
+    return s->ready;
 stop:
     gx_session_cancel(s);
-    return rc;
+    return rc < 0 ? rc : -EIO;
 }
 
 static int require_ready(const struct gx_session *s)
 {
-    if (!s || !s->tls)
+    if (!s || !s->ctx)
         return -ECANCELED;
     return s->ready ? 0 : -EACCES;
 }
@@ -105,7 +159,9 @@ static int records(void *ctx, const uint8_t *data, size_t len)
                 return -EPROTO;
         } else {
             uint8_t plain[sizeof s->capture.frame];
-            int n = gx_tls_read_record(s->tls, s->wire, need, plain, sizeof plain);
+            int n = s->engine.read(s->ctx, s->wire, need, plain, sizeof plain);
+            if (n == 0 || n > (int)sizeof plain)
+                n = -EPROTO;
             int rc = n < 0 ? n : gx_capture_feed(&s->capture, plain, (size_t)n);
             OPENSSL_cleanse(plain, sizeof plain);
             s->used = 0;

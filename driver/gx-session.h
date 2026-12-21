@@ -18,3 +18,21 @@ int gx_session_down(struct gx_session *s, enum gx_layout layout);
 int gx_session_receive(struct gx_session *s, const struct gx_io *io);
 int gx_session_finish(struct gx_session *s, uint16_t *out, size_t capacity);
 int gx_session_up(struct gx_session *s);
+
+/* Trusted in-process TLS engine for offline interoperability tests.
+ * No SPI handle or key material crosses this interface. The engine owns
+ * peer authentication and record integrity. It must never retain buffers.
+ * handshake: consume a fragment, return 0 (waiting), 1 (authenticated)
+ * or negative errno. pull: drain TLS flight, return bytes or 0 when empty.
+ * read: verify one complete application record and return plaintext length.
+ * Both output callbacks must respect capacity and return negative errno on
+ * error. The table is copied. On success the session owns ctx and calls
+ * destroy exactly once. On construction failure ctx remains caller-owned. */
+struct gx_session_engine {
+    int (*handshake)(void *ctx, const uint8_t *data, size_t len);
+    int (*pull)(void *ctx, uint8_t *out, size_t capacity);
+    int (*read)(void *ctx, const uint8_t *record, size_t len,
+                uint8_t *out, size_t capacity);
+    void (*destroy)(void *ctx);
+};
+struct gx_session *gx_session_new_engine(const struct gx_session_engine *engine, void *ctx);

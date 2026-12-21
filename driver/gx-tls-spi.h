@@ -11,3 +11,8 @@ int gx_tls_flush(struct gx_tls *s, const struct gx_io *io, bool batch);
 /* Calls consume synchronously with one unpadded B0/B2 fragment. */
 int gx_read_tls_packet(const struct gx_io *io, void *ctx,
                        int (*consume)(void *, const uint8_t *, size_t));
+
+/* Drain and validate a complete server handshake flight before any mock
+ * transfer. The caller disposes of the engine on failure. */
+int gx_flush_handshake(void *ctx, int (*pull)(void *, uint8_t *, size_t),
+                       const struct gx_io *io, bool batch, bool final);

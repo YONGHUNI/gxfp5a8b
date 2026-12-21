@@ -68,46 +68,82 @@ static int send_group(const struct gx_io *io, uint8_t *tx, size_t n)
     return io->xfer(io->ctx, tx, padded + 5, NULL, 0);
 }
 
+static int tls_pull(void *ctx, uint8_t *out, size_t capacity)
+{
+    return gx_tls_pull(ctx, out, capacity);
+}
+
 int gx_tls_flush(struct gx_tls *s, const struct gx_io *io, bool batch)
 {
     if (!s || !io || !io->xfer)
         return -EINVAL;
     if (gx_tls_status(s) < 0)
         return -ECANCELED;
+    int rc = gx_flush_handshake(s, tls_pull, io, batch, false);
+    return rc ? fail(s, rc) : 0;
+}
+
+int gx_flush_handshake(void *ctx, int (*pull)(void *, uint8_t *, size_t),
+                       const struct gx_io *io, bool batch, bool final)
+{
+    if (!io || !io->xfer || !pull || !ctx)
+        return -EINVAL;
     /* One extra byte detects overflow before the first SPI write. */
     uint8_t *buf = malloc(PREFIX + TX_MAX + 1);
     if (!buf)
-        return fail(s, -ENOMEM);
+        return -ENOMEM;
     uint8_t *records = buf + PREFIX;
     int rc = 0;
     size_t used = 0;
     while (used <= TX_MAX) {
-        int got = gx_tls_pull(s, records + used, TX_MAX + 1 - used);
+        int got = pull(ctx, records + used, TX_MAX + 1 - used);
         if (got < 0) {
             rc = got;
             goto done;
         }
         if (!got)
             break;
+        if ((size_t)got > TX_MAX + 1 - used) {
+            rc = -EMSGSIZE;
+            goto done;
+        }
         used += (size_t)got;
     }
     if (used > TX_MAX) {
         rc = -EMSGSIZE;
         goto done;
     }
+    /* A full TLS 1.2 PSK server finishes with ChangeCipherSpec followed
+     * by an encrypted handshake record. Authentication stays in the engine. */
+    bool changed = false;
+    if (final && !used) {
+        rc = -EPROTO;
+        goto done;
+    }
     for (size_t pos = 0; pos < used;) {
         const uint8_t *r = records + pos;
-        if (used - pos < 5 || r[0] < 20 || r[0] > 24 ||
-            r[1] != 3 || r[2] > 4) {
+        if (used - pos < 5 || (r[0] != 20 && r[0] != 22) ||
+            r[1] != 3 || r[2] != 3) {
             rc = -EPROTO;
             goto done;
         }
         size_t len = 5 + 256u * r[3] + r[4];
-        if (len > used - pos) {
+        if (len == 5 || len > used - pos) {
             rc = -EPROTO;
             goto done;
         }
+        if (r[0] == 20) {
+            if (changed || len != 6 || r[5] != 1 || pos + len == used) {
+                rc = -EPROTO;
+                goto done;
+            }
+            changed = true;
+        }
         pos += len;
+    }
+    if (final && !changed) {
+        rc = -EPROTO;
+        goto done;
     }
     for (size_t pos = 0; pos < used;) {
         const uint8_t *r = records + pos;
@@ -124,5 +160,5 @@ int gx_tls_flush(struct gx_tls *s, const struct gx_io *io, bool batch)
     }
 done:
     free(buf);
-    return rc ? fail(s, rc) : 0;
+    return rc;
 }
