@@ -90,3 +90,16 @@ python3 tools/check_goodix_oem.py "$goodix" "$lenovo"
 - Microsoft의 [장치 기능 비트](https://learn.microsoft.com/en-us/windows/win32/secbiomet/winbio-capability-constants), [WinBioGetProperty](https://learn.microsoft.com/en-us/windows/win32/api/winbio/nf-winbio-winbiogetproperty), [확장 센서 정보](https://learn.microsoft.com/en-us/windows/win32/secbiomet/winbio-extended-sensor-info)에 문서화된 항목에서는 독립적인 TLS 호스트 페어링 수를 조회하는 속성을 찾지 못했다. 암호화 기능이나 여러 지문 등록 지원 여부로 키 슬롯 수를 판정하지 않는다.
 - 다음에 Windows를 정상 부팅할 때 재등록 없이 기존 지문으로 잠금 해제가 되는지 확인하면 현재 등록의 동작 기준을 얻을 수 있다. PIN을 요구한 경우와 센서 오류를 구분한다. 이 관찰만으로 내부 재페어링 여부는 판별할 수 없다.
 - 지금까지 Linux는 실제 TLS 응답을 보내지 않았다. 따라서 Windows에서 기존 지문이 정상 작동해도 두 운영체제가 독립적으로 센서 인증을 완료한 사례로 집계하지 않는다.
+
+## vietnqw 구현의 펌웨어 변경 범위
+
+[검토한 커밋 d4fe934](https://github.com/vietnqw/lg-gram-fingerprint-linux/tree/d4fe9345d3e7c3efc9892413d34b150db3a74380)의 페어링은 지문 센서 MCU의 앱을 삭제하고 다시 기록한다. v0.1.0과 이 커밋의 src/provision.c 내용도 일치했다. LG 노트북 BIOS나 SSD 펌웨어가 기록 대상이라는 증거는 없다.
+
+| 검토 항목 | 코드에서 확인한 동작 |
+| --- | --- |
+| 설치 경로 | [소스 설치 스크립트](https://github.com/vietnqw/lg-gram-fingerprint-linux/blob/d4fe9345d3e7c3efc9892413d34b150db3a74380/install.sh#L44-L45)는 마지막에 설정 도구를 실행한다. [Debian 설치 후 스크립트](https://github.com/vietnqw/lg-gram-fingerprint-linux/blob/d4fe9345d3e7c3efc9892413d34b150db3a74380/debian/postinst)는 시스템 설정과 서비스에 영향을 주지만 직접 페어링하지 않는다. |
+| 기록 조건 | [페어링 판단](https://github.com/vietnqw/lg-gram-fingerprint-linux/blob/d4fe9345d3e7c3efc9892413d34b150db3a74380/tools/lg-gram-fp-tool.c#L249-L296)에서 앱 이름이 GF3268로 시작하고 Linux 키가 일치하면 일반 설정에서는 건너뛴다. 펌웨어 버전만 같아서는 생략되지 않는다. [대화형 질문](https://github.com/vietnqw/lg-gram-fingerprint-linux/blob/d4fe9345d3e7c3efc9892413d34b150db3a74380/tools/lg-gram-fp-tool.c#L183-L198)에서 페어링의 기본 응답은 동의다. |
+| 이미지의 출처 | [이미지 검사 코드](https://github.com/vietnqw/lg-gram-fingerprint-linux/blob/d4fe9345d3e7c3efc9892413d34b150db3a74380/src/provision.c#L135-L171)는 Windows 드라이버 3.1.100.320의 배포 파일과 추출 결과를 검사한다. 코드가 명시한 GF3268_GM168SEC_APP_20011은 이 프로젝트의 실측 문자열과 같다. 배포 이미지의 검사 결과만으로 현재 센서 앱과의 바이트 단위 동일성을 입증할 수 없다. |
+| 중단과 복구 | [기록 코드](https://github.com/vietnqw/lg-gram-fingerprint-linux/blob/d4fe9345d3e7c3efc9892413d34b150db3a74380/src/provision.c#L204-L315)는 앱 삭제 후 기록이 완료될 때까지 부트로더에 남는 경우를 고려한다. 재부팅이나 [호스트 드라이버 제거](https://github.com/vietnqw/lg-gram-fingerprint-linux/blob/d4fe9345d3e7c3efc9892413d34b150db3a74380/uninstall.sh)가 기존 앱과 페어링을 복원한다는 근거는 없다. |
+
+일반적인 지문 대조마다 기록한다는 근거는 없다. Windows 사용 후 키가 바뀌면 다음 Linux 페어링 때 재기록이 반복될 수 있다. 이 동작으로는 센서가 물리적으로 한 개의 키 슬롯만 가진다고 확정할 수 없다. 기존 Windows 페어링 보존이 필수인 현재 계획에서는 설치 대상에서 제외한다.
