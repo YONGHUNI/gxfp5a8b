@@ -79,12 +79,57 @@ int gx_tls_flush(struct gx_tls *s, const struct gx_io *io, bool batch)
         return -EINVAL;
     if (gx_tls_status(s) < 0)
         return -ECANCELED;
-    int rc = gx_flush_handshake(s, tls_pull, io, batch, false);
+    int rc = gx_flush_handshake(s, tls_pull, io, batch, false, NULL);
     return rc ? fail(s, rc) : 0;
 }
 
+/* A full PSK first flight is ServerHello, optional ServerKeyExchange,
+ * ServerHelloDone. A TLS record boundary need not be a message boundary.
+ * Only check the envelope here. The TLS engine validates the transcript. */
+static bool valid_plain_handshake(const uint8_t *records, size_t used, bool final)
+{
+    /* Before the final ChangeCipherSpec only NewSessionTicket is optional. */
+    enum { HELLO, OPTIONAL_HINT, DONE, TICKET, COMPLETE } phase = final ? TICKET : HELLO;
+    uint8_t header[4];
+    size_t have = 0, remaining = 0;
+
+    /* Record lengths have already been checked. */
+    for (size_t pos = 0; pos < used;) {
+        const uint8_t *r = records + pos;
+        size_t end = pos + 5 + 256u * r[3] + r[4];
+        pos += 5;
+        while (pos < end) {
+            if (remaining) {
+                size_t n = remaining < end - pos ? remaining : end - pos;
+                remaining -= n;
+                pos += n;
+                continue;
+            }
+            if (phase == COMPLETE)
+                return false;
+            header[have++] = records[pos++];
+            if (have < sizeof header)
+                continue;
+            have = 0;
+            remaining = 65536u * header[1] + 256u * header[2] + header[3];
+            if (phase == TICKET && header[0] == 4 && remaining >= 6)
+                phase = COMPLETE;
+            else if (phase == HELLO && header[0] == 2 && remaining >= 38)
+                phase = OPTIONAL_HINT;
+            else if (phase == OPTIONAL_HINT && header[0] == 12 && remaining >= 2)
+                phase = DONE;
+            else if ((phase == OPTIONAL_HINT || phase == DONE) &&
+                     header[0] == 14 && remaining == 0)
+                phase = COMPLETE;
+            else
+                return false;
+        }
+    }
+    return phase == COMPLETE && remaining == 0;
+}
+
 int gx_flush_handshake(void *ctx, int (*pull)(void *, uint8_t *, size_t),
-                       const struct gx_io *io, bool batch, bool final)
+                       const struct gx_io *io, bool batch, bool final, bool *first_sent)
 {
     if (!io || !io->xfer || !pull || !ctx)
         return -EINVAL;
@@ -116,6 +161,10 @@ int gx_flush_handshake(void *ctx, int (*pull)(void *, uint8_t *, size_t),
     /* A full TLS 1.2 PSK server finishes with ChangeCipherSpec followed
      * by an encrypted handshake record. Authentication stays in the engine. */
     bool changed = false;
+    if (first_sent && ((final && !*first_sent) || (!final && *first_sent && used))) {
+        rc = -EPROTO;
+        goto done;
+    }
     if (final && !used) {
         rc = -EPROTO;
         goto done;
@@ -133,7 +182,8 @@ int gx_flush_handshake(void *ctx, int (*pull)(void *, uint8_t *, size_t),
             goto done;
         }
         if (r[0] == 20) {
-            if (changed || len != 6 || r[5] != 1 || pos + len == used) {
+            if ((first_sent && final && pos && !valid_plain_handshake(records, pos, true)) ||
+                changed || len != 6 || r[5] != 1 || pos + len == used) {
                 rc = -EPROTO;
                 goto done;
             }
@@ -141,7 +191,9 @@ int gx_flush_handshake(void *ctx, int (*pull)(void *, uint8_t *, size_t),
         }
         pos += len;
     }
-    if (final && !changed) {
+    if ((final && !changed) ||
+        (first_sent && !final && used &&
+         (changed || !valid_plain_handshake(records, used, false)))) {
         rc = -EPROTO;
         goto done;
     }
@@ -158,6 +210,8 @@ int gx_flush_handshake(void *ctx, int (*pull)(void *, uint8_t *, size_t),
         if (pos < used)
             records[pos] = next;
     }
+    if (!rc && first_sent && !final && used)
+        *first_sent = true;
 done:
     free(buf);
     return rc;

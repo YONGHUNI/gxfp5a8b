@@ -169,3 +169,103 @@ def test_invalid_engine_stops_before_output(adapter, state, output, err):
     finally:
         adapter.gx_session_free(s)
     assert closed == [12]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("fault", ["early-complete", "early-ccs", "missing-done",
+                                   "duplicate-first", "late-ccs", "repeated-hello-final"])
+def test_engine_flight_order(adapter, batch, fault):
+    # Real first flight from a synthetic peer. Faults model a broken adapter,
+    # not a physical device. No bad output may reach the mock transport.
+    server = GoodixTlsServer(TEST_PSK)
+    client, _, outgoing = make_client()
+    with pytest.raises(ssl.SSLWantReadError):
+        client.do_handshake()
+    hello = outgoing.read()
+    server.feed(hello)
+    assert not server.advance()
+    first = server.pull()
+    end = 5 + int.from_bytes(first[3:5], "big")
+    assert first[5] == 2 and first[end + 5] == 14
+    server.abort()
+    ccs = bytes.fromhex("14 0303 0001 01 16 0303 0001 00")
+    closed, queue = [], []
+
+    @Pull
+    def pull(ctx, buf, capacity):
+        if not queue:
+            return 0
+        data = queue.pop()
+        c.memmove(buf, data, len(data))
+        return len(data)
+
+    complete = fault == "early-complete"
+    engine = Engine(Handshake(lambda *_: int(complete)),
+                    pull, Read(lambda *_: -1), Destroy(closed.append))
+    s = adapter.gx_session_new_engine(engine, 19)
+    assert s
+    bus = Bus()
+    try:
+        if fault in ("duplicate-first", "late-ccs", "repeated-hello-final"):
+            queue.append(first)
+            bus.queue(packet(hello))
+            assert adapter.gx_session_step(s, bus.io, batch) == 0
+            assert len(bus.writes) == (1 if batch else 2)
+            bus.writes.clear()
+        complete = fault in ("early-complete", "repeated-hello-final")
+        queue.append({"duplicate-first": first, "missing-done": first[:end],
+                      "repeated-hello-final": first + ccs}.get(fault, ccs))
+        bus.queue(packet(hello))
+        assert adapter.gx_session_step(s, bus.io, batch) == -errno.EPROTO
+        assert not bus.writes and not bus.pending and not bus.mismatch
+        blocked(adapter, s, errno.ECANCELED)
+    finally:
+        adapter.gx_session_free(s)
+    assert closed == [19]
+
+
+@pytest.mark.parametrize("hint", [False, True])
+def test_first_flight_message_boundaries(adapter, hint):
+    # Regroup an actual synthetic ServerHello and ServerHelloDone. Exercise
+    # splits within both message headers, payloads, and at message boundaries.
+    server = GoodixTlsServer(TEST_PSK)
+    client, _, outgoing = make_client()
+    with pytest.raises(ssl.SSLWantReadError):
+        client.do_handshake()
+    hello = outgoing.read()
+    server.feed(hello)
+    assert not server.advance()
+    first = server.pull()
+    server.abort()
+    end = 5 + int.from_bytes(first[3:5], "big")
+    extra = bytes.fromhex("0c 000003 0001 41") if hint else b""
+    messages = first[5:end] + extra + first[end + 5:]
+    queue, closed = [], []
+
+    def record(data):
+        return bytes.fromhex("16 0303") + len(data).to_bytes(2, "big") + data
+
+    @Pull
+    def pull(ctx, out, capacity):
+        if not queue:
+            return 0
+        data = queue.pop()
+        c.memmove(out, data, len(data))
+        return len(data)
+
+    engine = Engine(Handshake(lambda *_: 0), pull, Read(lambda *_: -1),
+                    Destroy(closed.append))
+    for split in range(len(messages)):
+        bus = Bus()
+        wire = (record(messages[:split]) if split else b"") + record(messages[split:])
+        queue.append(wire)
+        s = adapter.gx_session_new_engine(engine, split + 1)
+        assert s
+        try:
+            bus.queue(packet(hello))
+            assert adapter.gx_session_step(s, bus.io, True) == 0
+            assert len(bus.writes) == 1 and bus.writes[0][9:9 + len(wire)] == wire
+            blocked(adapter, s, errno.EACCES)
+        finally:
+            adapter.gx_session_free(s)
+    assert closed == list(range(1, len(messages) + 1))

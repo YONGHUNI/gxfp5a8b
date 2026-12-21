@@ -9,6 +9,7 @@ struct gx_session {
     void *ctx;
     size_t remaining;
     struct gx_capture capture;
+    bool first_sent;
     bool ready;
     uint8_t wire[16384];
     size_t used;
@@ -113,7 +114,8 @@ int gx_session_step(struct gx_session *s, const struct gx_io *io, bool batch)
     int rc = gx_read_tls_packet(io, &step, handshake);
     if (rc)
         goto stop;
-    rc = gx_flush_handshake(s->ctx, s->engine.pull, io, batch, step.authenticated);
+    rc = gx_flush_handshake(s->ctx, s->engine.pull, io, batch,
+                            step.authenticated, &s->first_sent);
     if (rc)
         goto stop;
     s->ready = step.authenticated;
