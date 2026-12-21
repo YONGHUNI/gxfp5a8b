@@ -29,13 +29,7 @@ def adapter(api):
     return api
 
 
-@pytest.mark.parametrize("batch", [True, False])
-@pytest.mark.parametrize("case", ["ok", "wrong-key", "oversize-read", "empty-read", "bad-record"])
-def test_session_owned_tls(adapter, batch, case):
-    server = GoodixTlsServer(TEST_PSK)
-    closed = []
-    bus = Bus()
-
+def make_engine(server, closed, case="ok"):
     @Handshake
     def handshake(ctx, buf, size):
         try:
@@ -59,8 +53,7 @@ def test_session_owned_tls(adapter, batch, case):
         if case == "empty-read":
             return 0
         try:
-            server.feed(c.string_at(wire, size))
-            plain = server._tls.read(capacity)
+            plain = server.read_record(c.string_at(wire, size), capacity)
         except ssl.SSLError:
             return -errno.EPROTO
         c.memmove(out, plain, len(plain))
@@ -71,7 +64,17 @@ def test_session_owned_tls(adapter, batch, case):
         closed.append(ctx)
         server.abort()
 
-    engine = Engine(handshake, pull, read, destroy)
+    return Engine(handshake, pull, read, destroy)
+
+
+@pytest.mark.parametrize("batch", [True, False])
+@pytest.mark.parametrize("case", ["ok", "wrong-key", "oversize-read", "empty-read", "bad-record", "oversize-plain"])
+def test_session_owned_tls(adapter, batch, case):
+    server = GoodixTlsServer(TEST_PSK)
+    closed = []
+    bus = Bus()
+
+    engine = make_engine(server, closed, case)
     s = adapter.gx_session_new_engine(engine, 42)
     assert s
     try:
@@ -97,8 +100,10 @@ def test_session_owned_tls(adapter, batch, case):
                 incoming.write(tx[9:9 + int.from_bytes(tx[6:8], "little")])
             bus.writes.clear()
         client.do_handshake()
-        assert adapter.gx_session_down(s, 0) == 0
+        assert adapter.gx_session_down(s, int(case == "oversize-plain")) == 0
         frame = bytes.fromhex("0a bc") + bytes(10562)
+        if case == "oversize-plain":
+            frame = bytes(10573 + 64)
         assert client.write(frame) == len(frame)
         record = outgoing.read()
         if case == "bad-record":

@@ -9,7 +9,10 @@ import subprocess
 
 import pytest
 
+from tests.test_c_capture import Pixels
 from tests.test_c_session import api, blocked
+from tests.test_session_engine import adapter, make_engine
+from tools.goodix_tls_engine import GoodixTlsServer
 from tests.test_c_tls_provider import Provider
 from tests.test_c_tls_spi import Bus, packet
 
@@ -38,6 +41,7 @@ def mbed(tmp_path_factory):
     lib = c.CDLL(str(so))
     lib.peer_new.argtypes, lib.peer_new.restype = [], c.c_void_p
     lib.peer_step.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t, c.c_void_p, c.c_size_t]
+    lib.peer_write.argtypes = lib.peer_step.argtypes
     lib.peer_free.argtypes, lib.peer_free.restype = [c.c_void_p], None
     return lib
 
@@ -45,7 +49,11 @@ def mbed(tmp_path_factory):
 @pytest.mark.parametrize("batch", [False, True])
 @pytest.mark.parametrize("agree", [False, True])
 @pytest.mark.parametrize("split", [False, True])
-def test_gram_profile(api, mbed, batch, agree, split):
+@pytest.mark.parametrize("backend", ["provider", "session"])
+def test_gram_profile(adapter, mbed, batch, agree, split, backend):
+    api = adapter
+    closed = []
+    key = bytes([1 if agree else 2]) + bytes(15)
     calls = []
 
     @Provider
@@ -53,7 +61,7 @@ def test_gram_profile(api, mbed, batch, agree, split):
         calls.append(identity)
         if identity != b"mock" or capacity < 16:
             return 0
-        c.memmove(out, bytes([1 if agree else 2]) + bytes(15), 16)
+        c.memmove(out, key, len(key))
         return 16
 
     bus = Bus()
@@ -61,7 +69,16 @@ def test_gram_profile(api, mbed, batch, agree, split):
     incoming = b""
     client = mbed.peer_new()
     assert client
-    server = api.gx_session_new(provider, None)
+    if backend == "provider":
+        server = api.gx_session_new(provider, None)
+    else:
+        class SyntheticPeerServer(GoodixTlsServer):
+            TEST_PSK_SIZE = 16
+            IDENTITY = "mock"
+
+        engine = make_engine(SyntheticPeerServer(key), closed)
+        server = api.gx_session_new_engine(engine, 42)
+    expected_calls = [b"mock"] if backend == "provider" else []
     try:
         assert server
         for flight in range(2):
@@ -79,14 +96,14 @@ def test_gram_profile(api, mbed, batch, agree, split):
                 assert data[end] == 20
                 bus.queue(packet(data[:end]))
                 assert api.gx_session_step(server, bus.io, batch) == 0
-                assert calls == [b"mock"] and not bus.writes
+                assert calls == expected_calls and not bus.writes
                 blocked(api, server, errno.EACCES)
                 bus.queue(packet(data[end:], 0xb2))
             else:
                 bus.queue(packet(data))
             rc = api.gx_session_step(server, bus.io, batch)
             assert not bus.pending and not bus.mismatch
-            assert calls == ([b"mock"] if flight else [])
+            assert calls == (expected_calls if flight else [])
             if flight and not agree:
                 assert rc == -errno.EPROTO and not bus.writes
                 blocked(api, server, errno.ECANCELED)
@@ -98,6 +115,23 @@ def test_gram_profile(api, mbed, batch, agree, split):
                                 for tx in bus.writes)
             bus.writes.clear()
         assert mbed.peer_step(client, incoming, len(incoming), out, len(out)) == 0
+        # Two independent image boundaries on the same authenticated session.
+        layout = int(split)
+        wire = c.create_string_buffer(16384)
+        for value in (0xabc, 0x123):
+            frame = bytes(8 * layout) + value.to_bytes(2, "big") + bytes(10562 + layout)
+            assert api.gx_session_down(server, layout) == 0
+            n = mbed.peer_write(client, frame, len(frame), wire, len(wire))
+            assert 0 < n <= len(wire)
+            for start in range(0, n, 509):
+                bus.queue(packet(wire.raw[start:min(n, start + 509)], 0xb2 if start else 0xb0))
+                assert api.gx_session_receive(server, bus.io) == 0
+            pixels = Pixels()
+            assert api.gx_session_finish(server, pixels, len(pixels)) == 0
+            assert pixels[0] == value and not any(pixels[1:])
+            assert api.gx_session_up(server) == 0
+            assert not bus.writes and not bus.pending and not bus.mismatch
     finally:
         api.gx_session_free(server)
         mbed.peer_free(client)
+        assert closed == ([42] if backend == "session" else [])

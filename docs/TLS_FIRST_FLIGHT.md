@@ -161,6 +161,12 @@ PowerShell 7의 모의 시험은 `pwsh -NoProfile -File tests/test_windows_pairi
 nix develop -c python3 -m pytest -q tests/test_session_engine.py tests/test_c_session.py tests/test_tls_interop.py
 ```
 
-첫 구현 검증에는 Python ssl 기반 GoodixTlsServer와 합성 키를 사용했다. 키 불일치, 잘못된 완료 응답, 길이 초과, 레코드 변조와 문맥 해제도 시험한다. Python ssl 역시 OpenSSL을 사용한다. 별도 Mbed TLS 클라이언트 시험은 기존 C 서버 경로에 해당한다.
+첫 구현 검증에는 Python ssl 기반 GoodixTlsServer와 합성 키를 사용했다. 키 불일치, 잘못된 완료 응답, 길이 초과, 레코드 변조와 문맥 해제도 시험한다. Python ssl 역시 OpenSSL을 사용한다. 이후 별도 Mbed TLS 클라이언트로 기존 C 서버와 Python 세션 엔진을 모두 시험했다.
 
 실제 Goodix SDK나 센서 인증 수단을 확보한 상태는 아니다. 향후 지원 라이브러리가 전체 장치 I/O를 전담하거나 레코드 단위 입출력을 제공하지 않으면 이 인터페이스에 직접 연결할 수 없다.
+
+### 독립 클라이언트에서 합성 영상까지
+
+Mbed TLS 클라이언트가 실측 길이와 제안 목록에 맞는 합성 ClientHello를 생성한다. 기존 C 공급자 경로와 Python 세션 엔진 각각에 대해 키 일치 및 불일치, B0 단독과 B0/B2 분할, 서버 묶음 및 개별 전송을 확인한다. 인증 성공 후에는 각 연결에서 서로 다른 합성 영상 두 장을 전송한다. TLS 레코드와 모의 SPI 패킷 경계를 독립적으로 나누고 디코딩된 픽셀 전체를 비교한다. Python 엔진의 16바이트 시험 설정은 이 상호운용 시험에만 적용한다.
+
+기존 Python 모의 어댑터는 한 레코드가 최대 영상 버퍼보다 크면 앞부분만 읽고 나머지를 TLS 내부에 남길 수 있었다. SPI 비교 형식에서 10,573바이트에 64바이트를 더한 레코드의 수신이 성공하는 현상을 재현했다. 이제 read_record에서 하나의 레코드를 완전히 소비했는지 확인하고 잔여 데이터가 있으면 세션을 폐기한다. 실제 센서의 영상 크기나 인증 수단을 확정한 결과는 아니다.

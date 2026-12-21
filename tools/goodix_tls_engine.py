@@ -90,3 +90,23 @@ class GoodixTlsServer:
         if not self.handshake_complete:
             return None
         return self._tls.cipher()[0]
+
+    def read_record(self, wire: bytes, capacity: int) -> bytes:
+        """Read exactly one authenticated application record or discard the session."""
+        if not self.handshake_complete:
+            raise RuntimeError("TLS handshake incomplete")
+        if capacity <= 0:
+            raise ValueError("Expected positive output capacity")
+        try:
+            if (not 5 < len(wire) <= 16384 or wire[0] != 23
+                    or len(wire) != 5 + int.from_bytes(wire[3:5], "big")
+                    or self._incoming.pending or self._outgoing.pending or self._tls.pending()):
+                raise ssl.SSLError("Unexpected application record boundary")
+            self._incoming.write(wire)
+            plain = self._tls.read(capacity)
+            if not plain or self._tls.pending() or self._incoming.pending or self._outgoing.pending:
+                raise ssl.SSLError("Incomplete application record consumption")
+            return plain
+        except ssl.SSLError:
+            self.abort()
+            raise
