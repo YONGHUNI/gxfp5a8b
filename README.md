@@ -25,6 +25,8 @@ See the [roadmap](docs/ROADMAP.md) and [first response risk assessment](docs/TLS
 | Synthetic images | Two comparison formats exercise decoding and contrast correction. The actual reader's image layout is unknown. |
 | Virtual libfprint device | Five enrollment stages complete. The 80×64 stripe pattern has insufficient minutiae even for a self-match. A separate 256×256 control distinguishes the two test patterns. These results do not measure biometric accuracy. |
 
+See the [synthetic background calibration experiment](docs/CONTACT_CALIBRATION.md) for measured contrast under uniform drift and its limitations.
+
 ## Reproduce the offline tests
 
 Use a Linux x86-64 machine with Nix flakes enabled. Nix may need network

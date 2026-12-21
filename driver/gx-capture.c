@@ -97,6 +97,62 @@ int gx_correct_preview(const uint16_t *raw, const uint16_t *background,
     return gx_correct_bounded(raw, background, count, out, capacity, 0);
 }
 
+int gx_reference_median(const uint16_t *a, const uint16_t *b, const uint16_t *c,
+                        size_t count, uint16_t *out, size_t capacity)
+{
+    if (!a || !b || !c || !out || count != GX_PIXELS)
+        return -EINVAL;
+    if (capacity < count)
+        return -ENOSPC;
+    for (size_t i = 0; i < count; i++)
+        if (a[i] > 4095 || b[i] > 4095 || c[i] > 4095)
+            return -ERANGE;
+    for (size_t i = 0; i < count; i++) {
+        uint16_t low = a[i] < b[i] ? a[i] : b[i];
+        uint16_t high = a[i] > b[i] ? a[i] : b[i];
+        out[i] = c[i] < low ? low : c[i] > high ? high : c[i];
+    }
+    return 0;
+}
+
+enum { MAX12 = 4095, BINS = 2 * MAX12 + 1 };
+
+/* Both callers trim fewer than half the samples from either end. */
+static int endpoints(const uint16_t *raw, const uint16_t *background,
+                     size_t tail, int *lo, int *hi)
+{
+    uint16_t hist[BINS] = {0};
+    int rc = 0;
+    for (size_t i = 0; i < GX_PIXELS; i++) {
+        if (raw[i] > MAX12 || background[i] > MAX12) {
+            rc = -ERANGE;
+            goto done;
+        }
+        hist[MAX12 + raw[i] - background[i]]++;
+    }
+    int left = 0, right = BINS - 1;
+    size_t trim = tail;
+    while (trim >= hist[left])
+        trim -= hist[left++];
+    trim = tail;
+    while (trim >= hist[right])
+        trim -= hist[right--];
+    *lo = left;
+    *hi = right;
+done:
+    explicit_bzero(hist, sizeof hist);
+    return rc;
+}
+
+int gx_contact_span(const uint16_t *raw, const uint16_t *reference, size_t count)
+{
+    if (!raw || !reference || count != GX_PIXELS)
+        return -EINVAL;
+    int lo, hi;
+    int rc = endpoints(raw, reference, count / 10, &lo, &hi);
+    return rc ? rc : hi - lo;
+}
+
 int gx_correct_bounded(const uint16_t *raw, const uint16_t *background,
                        size_t count, uint8_t *out, size_t capacity,
                        unsigned max_error)
@@ -105,40 +161,21 @@ int gx_correct_bounded(const uint16_t *raw, const uint16_t *background,
         return -EINVAL;
     if (capacity < count)
         return -ENOSPC;
-    /* Signed subtraction spans -4095..4095. Avoid promoting a few extreme
-     * values to endpoints by trimming 1% at each end of the histogram. */
-    enum { MAX12 = 4095, BINS = 2 * MAX12 + 1 };
-    uint16_t hist[BINS] = {0};
-    int rc = 0;
-    for (size_t i = 0; i < count; i++) {
-        if (raw[i] > MAX12 || background[i] > MAX12) {
-            rc = -ERANGE;
-            goto done;
-        }
-        hist[MAX12 + raw[i] - background[i]]++;
-    }
-    int lo = 0, hi = BINS - 1;
-    size_t trim = count / 100;
-    while (trim >= hist[lo])
-        trim -= hist[lo++];
-    trim = count / 100;
-    while (trim >= hist[hi])
-        trim -= hist[hi--];
+    int lo, hi;
+    int rc = endpoints(raw, background, count / 100, &lo, &hi);
+    if (rc)
+        return rc;
     /* Opposite errors on samples of one level can span 2 * max_error.
      * Saturate only at the extremes, keeping intermediate levels linear. */
     lo += 2 * (int)max_error;
     hi -= 2 * (int)max_error;
     /* Synthetic fixture noise floor, not a calibrated sensor threshold. */
-    if (hi - lo < 16) {
-        rc = -ENODATA;
-        goto done;
-    }
+    if (hi - lo < 16)
+        return -ENODATA;
     for (size_t i = 0; i < count; i++) {
         int sample = MAX12 + raw[i] - background[i];
         out[i] = sample <= lo ? 0 : sample >= hi ? 255 :
             ((sample - lo) * 255 + (hi - lo) / 2) / (hi - lo);
     }
-done:
-    explicit_bzero(hist, sizeof hist);
-    return rc;
+    return 0;
 }

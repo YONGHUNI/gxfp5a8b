@@ -5,7 +5,7 @@ import ssl
 
 import pytest
 
-from tests.test_c_capture import Pixels
+from tests.test_c_capture import Pixels, configure_reference
 from tests.test_c_tls_provider import Provider
 from tests.test_c_tls_spi import Bus, IO, packet, make_client
 
@@ -22,6 +22,7 @@ def api(tls_lib):
     ]:
         fn = getattr(tls_lib, "gx_session_" + name)
         fn.argtypes, fn.restype = args, result
+    configure_reference(tls_lib)
     return tls_lib
 
 
@@ -92,7 +93,9 @@ def run(api, bus, case, batch):
             assert api.gx_session_step(s, bus.io, batch) == -errno.EALREADY
             assert bus.calls == n
             assert api.gx_session_receive(s, bus.io) == -errno.EPROTO
-            layout = int(case == "spi-layout")
+            layout = int(case in ("spi-layout", "calibration-spi"))
+            if case.startswith("calibration-"):
+                check_reference_frames(api, bus, s, client, outgoing, layout)
             assert api.gx_session_down(s, layout) == 0
             frame = bytes(8 * layout) + bytes.fromhex("0a bc") + bytes(10562 + layout)
             for chunk in (frame[:23], frame[23:]):
@@ -179,6 +182,7 @@ def run(api, bus, case, batch):
 @pytest.mark.parametrize("batch", [True, False])
 @pytest.mark.parametrize("case", ["cancel-fragment", "cancel-flight", "reject",
                                   "extra-after-finished", "final-write", "partial-image", "complete",
+                                  "calibration-spi", "calibration-usb",
                                   "zero-length", "oversize", "alert-header", "valid-header",
                                   "early-up", "truncated", "corrupt", "spi-layout", "closed"])
 def test_clean_reconnect(api, case, batch):
@@ -216,3 +220,40 @@ def test_first_flight_io_failure_never_retries(api, batch, fail_write):
         assert bus.calls == count == bus.fail_at
     finally:
         api.gx_session_free(s)
+
+
+def check_reference_frames(api, bus, s, client, outgoing, layout):
+    # Explicit synthetic frame boundaries. No physical contact command.
+    def receive(levels):
+        rows = bytearray()
+        for value in levels:
+            high, low = divmod(value, 256)
+            shared = ((value & 15) << 4) | high
+            group = bytes([shared, low, low, value >> 4, value >> 4, shared])
+            rows.extend(group * 16 + bytes(36))
+        frame = bytes(8 * layout) + rows + bytes(4 + layout)
+        assert api.gx_session_down(s, layout) == 0
+        assert client.write(frame) == len(frame)
+        wire = outgoing.read()
+        for part, kind in [(wire[:5], 0xb0), (wire[5:], 0xb2)]:
+            bus.queue(packet(part, kind))
+            assert api.gx_session_receive(s, bus.io) == 0
+        pixels = Pixels()
+        assert api.gx_session_finish(s, pixels, len(pixels)) == 0
+        assert api.gx_session_up(s) == 0
+        assert not bus.pending and not bus.mismatch
+        expected = [v for v in levels for _ in range(64)] if layout else levels * 64
+        assert list(pixels) == expected
+        return pixels
+
+    base = [1800 + 5 * row for row in range(80)]
+    a = receive(base)
+    b = receive([v + 1 for v in base])
+    c = receive([4095 if i % 2 else 0 for i in range(80)])
+    ref = Pixels()
+    assert api.gx_reference_median(a, b, c, len(a), ref, len(ref)) == 0
+    assert max(abs(x - y) for x, y in zip(a, ref)) <= 1
+    for strength in [0, 90, 0]:
+        pixels = receive([v + 120 + (strength if i % 2 else -strength)
+                          for i, v in enumerate(base)])
+        assert api.gx_contact_span(pixels, ref, len(ref)) == abs(2 * strength - 1)

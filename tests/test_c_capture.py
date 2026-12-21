@@ -12,6 +12,12 @@ class Capture(c.Structure):
                 ("used", c.c_size_t), ("frame", c.c_uint8 * 10573)]
 
 
+def configure_reference(dll):
+    pixel = c.POINTER(c.c_uint16)
+    dll.gx_reference_median.argtypes = [pixel, pixel, pixel, c.c_size_t, pixel, c.c_size_t]
+    dll.gx_contact_span.argtypes = [pixel, pixel, c.c_size_t]
+
+
 @pytest.fixture(scope="module")
 def lib(tmp_path_factory):
     so = tmp_path_factory.mktemp("capture") / "capture.so"
@@ -29,6 +35,7 @@ def lib(tmp_path_factory):
     dll.gx_correct_preview.argtypes = [c.POINTER(c.c_uint16), c.POINTER(c.c_uint16),
                                        c.c_size_t, c.POINTER(c.c_uint8), c.c_size_t]
     dll.gx_correct_bounded.argtypes = dll.gx_correct_preview.argtypes + [c.c_uint]
+    configure_reference(dll)
     return dll
 
 
@@ -156,3 +163,46 @@ def test_bounded_low_contrast_and_invalid_bounds(lib, bound, err):
     out = (c.c_uint8 * len(raw))(*([42] * len(raw)))
     assert lib.gx_correct_bounded(raw, bg, len(raw), out, len(out), bound) == -err
     assert set(out) == {42}
+
+
+def test_reference_and_span_against_sorted_pixels(lib):
+    import random
+    rng = random.Random(3268)
+    frames = [Pixels(*(rng.randrange(4096) for _ in range(5120))) for _ in range(4)]
+    ref = Pixels()
+    n = len(ref)
+    assert lib.gx_reference_median(*frames[:3], n, ref, n) == 0
+    assert list(ref) == [sorted(values)[1] for values in zip(*frames[:3])]
+    delta = sorted(x - y for x, y in zip(frames[3], ref))
+    assert lib.gx_contact_span(frames[3], ref, n) == delta[-1 - n // 10] - delta[n // 10]
+
+
+@pytest.mark.parametrize("bad", [0, 1, 2])
+def test_reference_atomic_failure(lib, bad):
+    frames = [Pixels(), Pixels(), Pixels()]
+    out = Pixels(*([111] * 5120))
+    n = len(out)
+    frames[bad][-1] = 4096
+    assert lib.gx_reference_median(*frames, n, out, n) == -errno.ERANGE
+    assert lib.gx_reference_median(*frames, n, out, n - 1) == -errno.ENOSPC
+    assert lib.gx_reference_median(*frames, n - 1, out, n) == -errno.EINVAL
+    assert set(out) == {111}
+    assert lib.gx_contact_span(frames[bad], out, n) == -errno.ERANGE
+    assert lib.gx_contact_span(out, frames[bad], n) == -errno.ERANGE
+    assert lib.gx_contact_span(None, out, n) == -errno.EINVAL
+    assert lib.gx_contact_span(out, out, n - 1) == -errno.EINVAL
+
+
+def test_contact_span_drift_and_trim_limit(lib):
+    ref = Pixels(*([2000] * 5120))
+    raw = Pixels(*([2120] * 5120))
+    assert lib.gx_contact_span(raw, ref, len(raw)) == 0
+    raw[:512] = [4095] * 512
+    assert lib.gx_contact_span(raw, ref, len(raw)) == 0
+    raw[512] = 4095
+    assert lib.gx_contact_span(raw, ref, len(raw)) == 1975
+    raw[::2] = [0] * 2560
+    ref[::2] = [4095] * 2560
+    raw[1::2] = [4095] * 2560
+    ref[1::2] = [0] * 2560
+    assert lib.gx_contact_span(raw, ref, len(raw)) == 8190
