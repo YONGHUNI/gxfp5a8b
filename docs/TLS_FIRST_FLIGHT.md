@@ -103,3 +103,27 @@ python3 tools/check_goodix_oem.py "$goodix" "$lenovo"
 | 중단과 복구 | [기록 코드](https://github.com/vietnqw/lg-gram-fingerprint-linux/blob/d4fe9345d3e7c3efc9892413d34b150db3a74380/src/provision.c#L204-L315)는 앱 삭제 후 기록이 완료될 때까지 부트로더에 남는 경우를 고려한다. 재부팅이나 [호스트 드라이버 제거](https://github.com/vietnqw/lg-gram-fingerprint-linux/blob/d4fe9345d3e7c3efc9892413d34b150db3a74380/uninstall.sh)가 기존 앱과 페어링을 복원한다는 근거는 없다. |
 
 일반적인 지문 대조마다 기록한다는 근거는 없다. Windows 사용 후 키가 바뀌면 다음 Linux 페어링 때 재기록이 반복될 수 있다. 이 동작으로는 센서가 물리적으로 한 개의 키 슬롯만 가진다고 확정할 수 없다. 기존 Windows 페어링 보존이 필수인 현재 계획에서는 설치 대상에서 제외한다.
+
+## Windows 설치 구성의 독립 대조
+
+[Microsoft Update Catalog](https://www.catalog.update.microsoft.com/Search.aspx?q=ACPI%5CGXFP5A8B)에서 GXFP5A8B 배포본 세 개를 받아 각 CAB의 SHA-256을 카탈로그와 대조했다. 설치하지 않고 WbdiSpi.inf만 읽었다. 각 파일은 BOM이 포함된 UTF-16으로 11,930바이트였고, 줄바꿈을 유지한 비교에서 11번째 줄 DriverVer만 달랐다.
+
+| 버전 | INF의 DriverVer 날짜 | 카탈로그 업데이트 ID |
+| --- | --- | --- |
+| 3.1.100.290 | 2019-06-20 | 25fea4f6-1904-486c-82cf-35fa67c661f8 |
+| 3.1.100.310 | 2019-08-29 | 0ca3e011-094a-409b-89fe-4bdd4af633f4 |
+| 3.1.100.320 | 2019-09-03 | 423ee3f5-1be7-4d6c-9ffc-a2ee844b8ead |
+
+세 INF의 85~91행은 기본 구성 0과 SensorMode 1을 선언한다. 구성 1과 SecureFingerprint를 선언한 버전은 없었다. 드라이버 바이너리나 실행 시점의 동작이 동일하다는 뜻은 아니다. 이 근거로는 별도 인증 모드를 찾기 위해 Windows 드라이버를 변경할 이유가 없다.
+
+[Microsoft의 ESS 확인 절차](https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/windows-hello-enhanced-sign-in-security)에 따르면 지문 ESS에는 센서 내부 매칭이 필요하다. SecureFingerprint 값 1과 구성 0 및 1은 Windows의 ESS 지원 표시다. 구성 번호를 TLS 키 슬롯 번호로 해석할 수 없다. ESS가 있어도 Linux와의 페어링 공유를 보장하지 않으며, 없어도 다른 OEM 인터페이스의 가능성은 남는다.
+
+### 선택적 Windows 대조
+
+다음에 Windows를 사용할 때 일반 PowerShell에서 [읽기 전용 스크립트](../tools/windows_pairing_info.ps1)를 검토한 뒤 전체 내용을 붙여 넣을 수 있다. 이 검사를 위해 드라이버를 설치하거나 업데이트하지 않는다. 장치 명령, 생체 인증 호출, 레지스트리 변경은 없다. 장치 경로와 해시는 출력하지 않는다.
+
+- CatalogInfMatch는 로컬 INF와 바이트 단위로 일치하는 공개 버전이다. different는 파일 차이만 나타낸다.
+- Config0, Config1과 OtherConfigCount는 실제 설치된 구성 하위 키를 나타낸다. SecureFingerprint의 absent는 조회 성공 후 값이 없음을 뜻한다. unknown은 판정 보류다.
+- SensorMode0은 기본 구성 0에 기록된 모드다. 다른 구성이나 ESS 표시가 있다면 공개 INF와의 차이부터 검토한다. 차이가 없다면 같은 Windows 메타데이터 수집을 반복하지 않는다.
+
+실제 Windows에서 실행하지 않았다. PowerShell 7의 모의 시험은 `pwsh -NoProfile -File tests/test_windows_pairing_info.ps1`로 실행한다.
