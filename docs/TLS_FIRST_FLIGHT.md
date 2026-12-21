@@ -70,3 +70,17 @@ python3 tools/check_goodix_oem.py "$goodix" "$lenovo"
 ```
 
 이 도구는 위 두 버전의 파일 구조와 단일 행 규칙 전용이다. 주석은 무시하고, 예상하지 못한 활성 규칙이나 서로 다른 장치 목록이 나오면 수동 검토를 위해 중단한다.
+
+## 듀얼 부팅 사례 재검토
+
+[GDIX51C0 프로젝트의 설치 안내](https://github.com/berkekbgz/libfprint-goodix-spi#readme)는 이미 호환 키가 있는 경우와 처음 설정하는 경우를 구분한다. 기본 설치는 최초 키 설정을 허용하고 인증 불일치가 확인되면 센서 키가 교체될 수 있다. 기존 키를 입력받는 기능은 우리 모델의 Windows 등록을 보존할 수 있는 Linux 인증 인터페이스가 있다는 증거가 아니다. [지원표](https://github.com/berkekbgz/libfprint-goodix-spi/blob/main/docs/SUPPORTED_DEVICES.md)도 별도 모델인 GDIX51C0에 한정된다.
+
+[14Z990 성공 보고](https://github.com/vietnqw/lg-gram-fingerprint-linux/issues/2)는 Windows가 없는 Linux 단독 환경이라고 명시한다. 같은 ACPI ID를 다룬 [14Z90N의 CS 확인](https://github.com/vietnqw/lg-gram-fingerprint-linux/issues/1), [OpenGoodixSPI 논의](https://github.com/PeshalaDilshan/OpenGoodixSPI/issues/24), [SPI 전송 논의](https://github.com/szlukabence/goodix-fingerprint-spi-linux/issues/3)에서도 기존 Windows 등록으로 OS 전환 후 양쪽 인증이 계속 성공했다는 근거를 확인하지 못했다.
+
+### 다음 실기기 시험을 결정할 정보
+
+1. GF3268_GM168SEC_APP_20011에서 기존 페어링으로 인증된 세션을 여는 Linux 인터페이스가 있는가? 키를 애플리케이션에 전달하지 않는 세션 SDK도 후보가 된다.
+2. 첫 실행이나 인증 실패 후 키 교체, 자동 재페어링, 센서 앱 재기록이 발생하는가?
+3. 서버의 첫 응답 이후 연결이 끊겼을 때 시간 초과와 정상 종료 절차가 문서화되어 있는가?
+
+첫 응답 전송만으로 위 세 항목을 판별할 수 없다. 지원 경로가 확인되면 그 인터페이스의 종료 절차를 먼저 검토한다.
