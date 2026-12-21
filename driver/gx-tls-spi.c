@@ -1,0 +1,114 @@
+#include "gx-tls-spi.h"
+
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { RX_MAX = 16384, TX_MAX = 65530, PREFIX = 9 };
+
+static int fail(struct gx_tls *s, int rc)
+{
+    gx_tls_abort(s);
+    return rc;
+}
+
+int gx_tls_receive(struct gx_tls *s, const struct gx_io *io)
+{
+    if (!s || !io || !io->xfer)
+        return -EINVAL;
+    int status = gx_tls_status(s);
+    if (status)
+        return status < 0 ? status : -EALREADY;
+    uint8_t h[4];
+    int rc = gx_read_address(io, 0x3b00, h, sizeof h);
+    if (rc)
+        return fail(s, rc);
+    size_t n = h[1] + 256u * h[2];
+    size_t skip = h[0] == 0xb2 ? 9 : 0;
+    if ((h[0] != 0xb0 && h[0] != 0xb2) ||
+        (uint8_t)(h[0] + h[1] + h[2]) != h[3] || n <= skip)
+        return fail(s, -EPROTO);
+    if (n > RX_MAX)
+        return fail(s, -EMSGSIZE);
+    size_t padded = n + (n & 1);
+    uint8_t *body = malloc(padded);
+    if (!body)
+        return fail(s, -ENOMEM);
+    rc = gx_read_address(io, skip ? 0x4062 : 0x3b04, body, padded);
+    if (!rc)
+        rc = gx_tls_feed(s, body + skip, n - skip);
+    free(body);
+    return rc ? fail(s, rc) : 0;
+}
+
+static int send_group(const struct gx_io *io, uint8_t *tx, size_t n)
+{
+    /* The SPI length is big-endian and includes the padded B0 envelope.
+     * The B0 length is little-endian and excludes the padding. */
+    size_t padded = 4 + n + (n & 1);
+    uint8_t header[PREFIX] = {0xf0, 0x3d, 0, padded >> 8, padded,
+                              0xb0, n, n >> 8, 0xb0 + n + (n >> 8)};
+    memcpy(tx, header, PREFIX);
+    if (n & 1)
+        tx[PREFIX + n] = 0;
+    return io->xfer(io->ctx, tx, padded + 5, NULL, 0);
+}
+
+int gx_tls_flush(struct gx_tls *s, const struct gx_io *io, bool batch)
+{
+    if (!s || !io || !io->xfer)
+        return -EINVAL;
+    if (gx_tls_status(s) < 0)
+        return -ECANCELED;
+    /* One extra byte detects overflow before the first SPI write. */
+    uint8_t *buf = malloc(PREFIX + TX_MAX + 1);
+    if (!buf)
+        return fail(s, -ENOMEM);
+    uint8_t *records = buf + PREFIX;
+    int rc = 0;
+    size_t used = 0;
+    while (used <= TX_MAX) {
+        int got = gx_tls_pull(s, records + used, TX_MAX + 1 - used);
+        if (got < 0) {
+            rc = got;
+            goto done;
+        }
+        if (!got)
+            break;
+        used += (size_t)got;
+    }
+    if (used > TX_MAX) {
+        rc = -EMSGSIZE;
+        goto done;
+    }
+    for (size_t pos = 0; pos < used;) {
+        const uint8_t *r = records + pos;
+        if (used - pos < 5 || r[0] < 20 || r[0] > 24 ||
+            r[1] != 3 || r[2] > 4) {
+            rc = -EPROTO;
+            goto done;
+        }
+        size_t len = 5 + 256u * r[3] + r[4];
+        if (len > used - pos) {
+            rc = -EPROTO;
+            goto done;
+        }
+        pos += len;
+    }
+    for (size_t pos = 0; pos < used;) {
+        const uint8_t *r = records + pos;
+        size_t len = batch ? used : 5 + 256u * r[3] + r[4];
+        /* Reuse consumed bytes for each header. Preserve the next record
+         * type when an odd-length record needs a padding byte. */
+        uint8_t next = pos + len < used ? records[pos + len] : 0;
+        rc = send_group(io, buf + pos, len);
+        if (rc)
+            break;
+        pos += len;
+        if (pos < used)
+            records[pos] = next;
+    }
+done:
+    free(buf);
+    return rc ? fail(s, rc) : 0;
+}

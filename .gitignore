@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pixi/
+.direnv/
+
+# Kernel build artifacts
+*.o
+*.ko
+*.mod
+*.mod.c
+*.cmd
+Module.symvers
+modules.order
+.tmp_versions/
+
+# Experimental and sensitive data
+*.log
+*.trace
+*.bin
+*.raw
+*.pcap
+*.key
+*.pem
+.env
+logs/
+captures/
+secrets/
+
+# Nix
+result
+result-*
+
+# Private research artifacts (never commit)
+/private/
+
+# Local C firmware checker
+/driver/.build/
+
+# Separate publication worktree and local tool settings
+/public-export/
+/.aws/
+/.agents/
+/.codex/
