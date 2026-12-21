@@ -9,6 +9,13 @@ The sensor sent a TLS ClientHello. An authenticated session on the physical
 reader and physical fingerprint capture remain unverified. The experimental
 libfprint probe intentionally rejects the device.
 
+## Phase 2 progress
+
+OpenSSL generated a TLS 1.2 ServerHello selecting 0x00AE from the physical
+reader’s ClientHello. The response stayed in memory. The full handshake
+was tested with an independent Mbed TLS client and synthetic credentials.
+See the [roadmap](docs/ROADMAP.md) and [first response risk assessment](docs/TLS_FIRST_FLIGHT.md).
+
 ## Evidence
 
 | Scope | Observations |

@@ -19,6 +19,7 @@ def tls_lib(tmp_path_factory):
                                     text=True)
     subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                     "-fPIC", "-shared", str(src), str(src.with_name("gx-tls-spi.c")),
+                    str(src.with_name("gx-capture.c")), str(src.with_name("gx-session.c")),
                     "-o", str(path),
                     *shlex.split(flags)], check=True)
     lib = c.CDLL(str(path))

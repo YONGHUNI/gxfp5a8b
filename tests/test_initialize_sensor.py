@@ -23,8 +23,8 @@ def spi(monkeypatch):
     return bus
 
 
-def reply(opcode, payload):
-    for frame in (encode_frame(0xB0, bytes([opcode, 1])), encode_frame(opcode, payload)):
+def reply(opcode, payload, status=1):
+    for frame in (encode_frame(0xB0, bytes([opcode, status])), encode_frame(opcode, payload)):
         yield [b"", frame[:4]]
         yield [b"", frame[4:] + bytes(len(frame) % 2)]
 
@@ -127,7 +127,11 @@ def test_invalid_otp_stays_private(spi, capsys, corrupt):
 
 
 @pytest.mark.parametrize("otp_size", [31, 32])
-def test_hello_only_after_valid_initialization(spi, monkeypatch, otp_size):
+@pytest.mark.parametrize("option,observer", [
+    ("--client-hello", "observe_client_hello"),
+    ("--local-server-hello", "observe_local_hello"),
+])
+def test_hello_only_after_valid_initialization(spi, monkeypatch, otp_size, option, observer):
     spi.xfer.side_effect = [
         *reply(0xA8, b"GF3268_GM168SEC_APP_20011\0"),
         [b"", b"\x00\xa1"],
@@ -136,12 +140,43 @@ def test_hello_only_after_valid_initialization(spi, monkeypatch, otp_size):
         *reply(0xA6, bytes(otp_size)),
     ]
     observe = Mock(side_effect=TimeoutError("D0 timeout"))
-    monkeypatch.setattr(init, "observe_client_hello", observe)
+    monkeypatch.setattr(init, observer, observe)
     with pytest.raises(TimeoutError if otp_size == 32 else ValueError):
-        init.main(["--client-hello"])
+        init.main([option])
     if otp_size == 32:
         observe.assert_called_once_with(spi, init.request_irq.return_value.__enter__.return_value,
                                         line=48)
     else:
         observe.assert_not_called()
     spi.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("status", [0x01, 0x03])
+def test_full_local_hello_observed_ack_patterns(spi, monkeypatch, capsys, status):
+    from tools.goodix_tls_probe import TLS_START
+    from tests.test_goodix_tls_probe import GRAM, packet
+
+    monkeypatch.setattr("tools.goodix_tls_probe.wait_rising", Mock(side_effect=[
+        SimpleNamespace(timestamp_ns=579000), SimpleNamespace(timestamp_ns=12990000)]))
+    monkeypatch.setattr("time.monotonic_ns", lambda: 0)
+    ack = encode_frame(0xB0, bytes([0xd0, status]))
+    hello = packet(0xB0, GRAM)
+    spi.xfer.side_effect = [
+        *reply(0xA8, init.EXPECTED_FIRMWARE.encode() + b"\0", status),
+        [b"", b"\x00\xa1"],
+        *reply(0xA2, bytes.fromhex("01 00 04"), status),
+        *reply(0x82, bytes.fromhex("0C A1 00 22"), status),
+        *reply(0xA6, b"Z" * 32, status),
+        [b"", ack[:4]], [b"", ack[4:]],
+        [b"", hello[:4]], [b"", hello[4:]],
+    ]
+    init.main(["--local-server-hello"])
+    writes = [c.args[0] for c in spi.duplex.call_args_list
+              if c.args[0].startswith(b"\xf0\x3d")]
+    assert writes == [init.FIRMWARE_REQUEST, init.RESET_REQUEST, init.CHIP_ID_REQUEST,
+                      init.OTP_REQUEST, TLS_START]
+    spi.close.assert_called_once_with()
+    output = capsys.readouterr().out
+    assert output.count(f"ACK status: 0x{status:02X}") == 5
+    assert "Local OpenSSL selected 0x00AE. No TLS reply sent. Not authenticated." in output
+    assert "ZZZZ" not in output

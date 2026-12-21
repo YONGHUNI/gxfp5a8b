@@ -105,6 +105,8 @@ def sensor_args(argv):
                        help="C firmware and CPU checks, then one reset and chip ID read")
     modes.add_argument("--c-firmware", action="store_true",
                        help="Use the C backend for E5/A8 only")
+    modes.add_argument("--local-server-hello", action="store_true",
+                       help="Full init and one D0. Check OpenSSL response in RAM only, no TLS TX")
     modes.add_argument("--client-hello", action="store_true",
                        help="Full init, then one D0 and receive ClientHello only")
     modes.add_argument("--full-init", action="store_true",
@@ -115,7 +117,9 @@ def sensor_args(argv):
         return ["--c-chip"]
     if args.c_firmware:
         return ["--c-firmware"]
-    if args.client_hello:
+    if args.local_server_hello:
+        mode = ["--local-server-hello"]
+    elif args.client_hello:
         mode = ["--client-hello"]
     return mode + ["--gpio-chip", "/dev/gpiochip0", "--irq-line", "48"]
 

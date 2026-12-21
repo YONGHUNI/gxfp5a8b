@@ -5,7 +5,7 @@ Validated commands only:
   E5 -> A8 -> CPU version -> A2 -> 82 -> E5 -> A6
 
 OTP contents are never printed or persisted.
-TLS, firmware flashing, and chip configuration are not performed.
+Optional D0 observation never transmits a TLS response or writes firmware.
 """
 
 import argparse
@@ -23,7 +23,7 @@ from tools.goodix_irq import GPIO_CHIP, IRQ_LINE, request_irq
 from tools.goodix_otp import validate_otp_response
 from tools.goodix_protocol import decode_gxfp5a8b_chip_id, encode_frame
 from tools.goodix_session import exchange_two_irq
-from tools.goodix_tls_probe import observe_client_hello
+from tools.goodix_tls_probe import observe_client_hello, observe_local_hello
 
 
 DEVICE = "/dev/spidev1.0"
@@ -76,6 +76,8 @@ def command(spi, name, opcode, request, *, chip, line):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--local-server-hello", action="store_true",
+                       help="Full init and one D0. Check OpenSSL response in RAM only, no TLS TX")
     modes.add_argument("--client-hello", action="store_true",
                        help="After initialization send D0 once and stop at ClientHello")
     modes.add_argument("--firmware-only", action="store_true",
@@ -184,10 +186,13 @@ def main(argv=None):
 
         print("\nPASS: GXFP5A8B initialization and identification")
 
-        if args.client_hello:
+        if args.client_hello or args.local_server_hello:
             print("\n[8] TLS start (0xD0), no TLS reply")
             with request_irq(chip=args.gpio_chip, line=args.irq_line) as irq:
-                hello = observe_client_hello(spi, irq, line=args.irq_line)
+                observe = observe_local_hello if args.local_server_hello else observe_client_hello
+                hello = observe(spi, irq, line=args.irq_line)
+            if args.local_server_hello:
+                print("Local OpenSSL selected 0x00AE. No TLS reply sent. Not authenticated.")
             print(f"  ClientHello legacy_version: 0x{hello.legacy_version:04X}")
             print("  Offered suites:", " ".join(f"0x{x:04X}" for x in hello.cipher_suites))
             print("  PSK-AES128-CBC-SHA256 offered:", hello.offers_tested_cipher)

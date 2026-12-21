@@ -171,3 +171,21 @@ def test_interleaved_sessions_keep_separate_keys(tls_server):
     pairs[0][0].abort()
     assert_aborted(pairs[0][0])
     assert pairs[1][0].cipher() == "PSK-AES128-CBC-SHA256"
+
+
+@pytest.mark.parametrize("extra", [b"\x17", bytes.fromhex("170303000100")],
+                         ids=["partial-header", "unexpected-record"])
+def test_extra_after_finished_aborts_before_final_output(tls_server, extra):
+    server = tls_server(TEST_PSK)
+    client, incoming, outgoing = make_client()
+    with pytest.raises(ssl.SSLWantReadError):
+        client.do_handshake()
+    server.feed(outgoing.read())
+    assert not server.advance()
+    incoming.write(server.pull())
+    with pytest.raises(ssl.SSLWantReadError):
+        client.do_handshake()
+    server.feed(outgoing.read() + extra)
+    with pytest.raises(ssl.SSLError):
+        server.advance()
+    assert_aborted(server)

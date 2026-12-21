@@ -94,3 +94,48 @@ def test_observed_hello_shape_reaches_offline_server_hello(monkeypatch):
     assert first[suite:suite + 2] == b"\x00\xae"
     assert not server.handshake_complete
     server.abort()
+
+
+GRAM = (bytes.fromhex("16 0303 002f 01 00002b 0303") + b"Z" * 32
+        + bytes.fromhex("00 0004 00ae 00ff 01 00"))
+
+
+@pytest.mark.parametrize("version", [1, 3])
+def test_local_openssl_matches_receive_only_spi(monkeypatch, capsys, version):
+    from tools.goodix_tls_probe import observe_local_hello
+
+    wire = GRAM[:2] + bytes([version]) + GRAM[3:]
+    packets = [ACK, packet(0xB0, wire)]
+    reference, irq = bus(monkeypatch, packets)
+    summary = observe_client_hello(reference, irq, line=48)
+    spi, irq = bus(monkeypatch, packets)
+    assert observe_local_hello(spi, irq, line=48) == summary
+    assert spi.mock_calls == reference.mock_calls
+    assert spi.duplex.call_args_list.count(call(TLS_START)) == 1
+    assert "ZZZZ" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("packets", [
+    [packet(0xB0, GRAM)],
+    [ACK, packet(0xB2, bytes(9) + GRAM)],
+    [ACK, packet(0xB0, GRAM[:3])],
+    [ACK, packet(0xB0, GRAM + b"\x16")],
+    [ACK, packet(0xB0, GRAM[:-1] + b"\x01")],
+    [ACK, packet(0xB0, GRAM.replace(b"\x00\xae", b"\x00\x2f"))],
+])
+def test_local_rejects_unexpected_input(monkeypatch, packets):
+    from tools.goodix_tls_probe import observe_local_hello
+
+    spi, irq = bus(monkeypatch, packets)
+    with pytest.raises(ValueError):
+        observe_local_hello(spi, irq, line=48)
+    assert [x.args[0] for x in spi.duplex.call_args_list
+            if x.args[0].startswith(b"\xf0\x3d")] == [TLS_START]
+
+
+def test_local_explicit_only():
+    assert sensor_args(["--local-server-hello"]) == [
+        "--local-server-hello", "--gpio-chip", "/dev/gpiochip0", "--irq-line", "48"]
+    for argv in (["--local"], ["--local-server-hello", "--client-hello"]):
+        with pytest.raises(SystemExit):
+            sensor_args(argv)

@@ -36,7 +36,8 @@ def lib(tmp_path_factory):
 
 
 class Transcript:
-    def __init__(self):
+    def __init__(self, status=3):
+        self.status = status
         self.steps = [(b"\xe5", b"")]
         self.events = []
         self.deadlines = []
@@ -63,7 +64,7 @@ class Transcript:
 
     def exchange(self, request, cmd, response):
         self.duplex(request)
-        self.frame(0xB0, bytes([cmd, 3]))
+        self.frame(0xB0, bytes([cmd, self.status]))
         self.frame(cmd, response)
 
     # Replay the same transcript through the C ABI. Report mismatches via
@@ -93,8 +94,8 @@ class Transcript:
 
 
 @pytest.fixture
-def bus():
-    t = Transcript()
+def bus(request):
+    t = Transcript(getattr(request, "param", 3))
     t.exchange(sensor.FIRMWARE_REQUEST, 0xA8, sensor.EXPECTED_FIRMWARE.encode() + b"\0")
     t.events = [101, 102]
     return t
@@ -140,8 +141,9 @@ def test_corrupt_header_or_body_stops_spi(lib, bus, index):
     assert bus.pos == index + 1
 
 
-def test_rejected_ack(lib, bus):
-    bus.steps[5] = b"\xf1", encode_frame(0xB0, b"\xa8\x00")[4:]
+@pytest.mark.parametrize("status", [0, 2])
+def test_rejected_ack(lib, bus, status):
+    bus.steps[5] = b"\xf1", encode_frame(0xB0, bytes([0xa8, status]))[4:]
     assert lib.gx_check_chip(bus.io) == -errno.EPROTO
     assert bus.pos == 6
 
@@ -187,6 +189,7 @@ def queue_otp(bus):
     bus.events.extend([107, 108])
 
 
+@pytest.mark.parametrize("bus", [1, 3], indirect=True)
 def test_otp_metadata_only(lib, bus, capfd):
     queue_otp(bus)
     assert lib.gx_check_otp_metadata(bus.io) == 0

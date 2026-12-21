@@ -12,6 +12,38 @@ static int fail(struct gx_tls *s, int rc)
     return rc;
 }
 
+int gx_read_tls_packet(const struct gx_io *io, void *ctx,
+                       int (*consume)(void *, const uint8_t *, size_t))
+{
+    if (!io || !io->xfer || !consume)
+        return -EINVAL;
+    uint8_t h[4];
+    int rc = gx_read_address(io, 0x3b00, h, sizeof h);
+    if (rc)
+        return rc;
+    size_t n = h[1] + 256u * h[2];
+    size_t skip = h[0] == 0xb2 ? 9 : 0;
+    if ((h[0] != 0xb0 && h[0] != 0xb2) ||
+        (uint8_t)(h[0] + h[1] + h[2]) != h[3] || n <= skip)
+        return -EPROTO;
+    if (n > RX_MAX)
+        return -EMSGSIZE;
+    size_t padded = n + (n & 1);
+    uint8_t *body = malloc(padded);
+    if (!body)
+        return -ENOMEM;
+    rc = gx_read_address(io, skip ? 0x4062 : 0x3b04, body, padded);
+    if (!rc)
+        rc = consume(ctx, body + skip, n - skip);
+    free(body);
+    return rc;
+}
+
+static int feed_handshake(void *ctx, const uint8_t *data, size_t len)
+{
+    return gx_tls_feed(ctx, data, len);
+}
+
 int gx_tls_receive(struct gx_tls *s, const struct gx_io *io)
 {
     if (!s || !io || !io->xfer)
@@ -19,25 +51,7 @@ int gx_tls_receive(struct gx_tls *s, const struct gx_io *io)
     int status = gx_tls_status(s);
     if (status)
         return status < 0 ? status : -EALREADY;
-    uint8_t h[4];
-    int rc = gx_read_address(io, 0x3b00, h, sizeof h);
-    if (rc)
-        return fail(s, rc);
-    size_t n = h[1] + 256u * h[2];
-    size_t skip = h[0] == 0xb2 ? 9 : 0;
-    if ((h[0] != 0xb0 && h[0] != 0xb2) ||
-        (uint8_t)(h[0] + h[1] + h[2]) != h[3] || n <= skip)
-        return fail(s, -EPROTO);
-    if (n > RX_MAX)
-        return fail(s, -EMSGSIZE);
-    size_t padded = n + (n & 1);
-    uint8_t *body = malloc(padded);
-    if (!body)
-        return fail(s, -ENOMEM);
-    rc = gx_read_address(io, skip ? 0x4062 : 0x3b04, body, padded);
-    if (!rc)
-        rc = gx_tls_feed(s, body + skip, n - skip);
-    free(body);
+    int rc = gx_read_tls_packet(io, s, feed_handshake);
     return rc ? fail(s, rc) : 0;
 }
 

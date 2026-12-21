@@ -8,19 +8,41 @@
 
 struct gx_tls {
     SSL *ssl;
-    uint8_t key[32];
+    gx_psk_provider provider;
+    void *provider_ctx;
+    uint8_t fixture_key[32];
     size_t remaining;
 };
+
+static size_t fixture_provider(void *ctx, const char *identity,
+                               uint8_t *out, size_t capacity)
+{
+    struct gx_tls *s = ctx;
+    if (strcmp(identity, "Client_identity") || capacity < sizeof s->fixture_key)
+        return 0;
+    memcpy(out, s->fixture_key, sizeof s->fixture_key);
+    return sizeof s->fixture_key;
+}
+
+static void detach_provider(struct gx_tls *s)
+{
+    s->provider = NULL;
+    s->provider_ctx = NULL;
+    OPENSSL_cleanse(s->fixture_key, sizeof s->fixture_key);
+}
 
 static unsigned provide_key(SSL *ssl, const char *identity,
                             unsigned char *out, unsigned cap)
 {
     struct gx_tls *s = SSL_get_app_data(ssl);
-    if (!s || !identity || strcmp(identity, "Client_identity") ||
-        cap < sizeof s->key)
+    if (!s || !s->provider || !identity || !out || !cap)
         return 0;
-    memcpy(out, s->key, sizeof s->key);
-    return sizeof s->key;
+    size_t n = s->provider(s->provider_ctx, identity, out, cap);
+    if (!n || n > cap) {
+        OPENSSL_cleanse(out, cap);
+        return 0;
+    }
+    return (unsigned)n;
 }
 
 void gx_tls_abort(struct gx_tls *s)
@@ -29,7 +51,7 @@ void gx_tls_abort(struct gx_tls *s)
         return;
     SSL_free(s->ssl); /* Releases both BIOs, including unsent alerts. */
     s->ssl = NULL;
-    OPENSSL_cleanse(s->key, sizeof s->key);
+    detach_provider(s);
 }
 
 void gx_tls_free(struct gx_tls *s)
@@ -41,7 +63,20 @@ void gx_tls_free(struct gx_tls *s)
 struct gx_tls *gx_tls_new(const uint8_t *key, size_t len)
 {
     struct gx_tls *s = NULL;
-    if (!key || len != sizeof s->key)
+    if (!key || len != sizeof s->fixture_key)
+        return NULL;
+    s = gx_tls_new_with_provider(fixture_provider, NULL);
+    if (s) {
+        memcpy(s->fixture_key, key, len);
+        s->provider_ctx = s;
+    }
+    return s;
+}
+
+struct gx_tls *gx_tls_new_with_provider(gx_psk_provider provider, void *opaque)
+{
+    struct gx_tls *s = NULL;
+    if (!provider)
         return NULL;
     SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
     if (!ctx)
@@ -50,6 +85,7 @@ struct gx_tls *gx_tls_new(const uint8_t *key, size_t len)
         !SSL_CTX_set_max_proto_version(ctx, TLS1_2_VERSION) ||
         !SSL_CTX_set_cipher_list(ctx, "PSK-AES128-CBC-SHA256"))
         goto done;
+    SSL_CTX_set_options(ctx, SSL_OP_NO_RENEGOTIATION);
     SSL_CTX_set_psk_server_callback(ctx, provide_key);
     s = OPENSSL_zalloc(sizeof *s);
     if (!s)
@@ -66,7 +102,8 @@ struct gx_tls *gx_tls_new(const uint8_t *key, size_t len)
     }
     SSL_set_bio(s->ssl, in, out);
     SSL_set_accept_state(s->ssl);
-    memcpy(s->key, key, len);
+    s->provider = provider;
+    s->provider_ctx = opaque;
     s->remaining = 65536; /* Cumulative input budget for one test handshake. */
     goto done;
 fail:
@@ -111,11 +148,13 @@ int gx_tls_advance(struct gx_tls *s)
         return status;
     ERR_clear_error();
     int rc = SSL_do_handshake(s->ssl);
-    if (rc == 1) {
-        OPENSSL_cleanse(s->key, sizeof s->key);
+    /* This profile starts capture only after the server flight. Never
+     * publish readiness with unconsumed input that read_record would reject. */
+    if (rc == 1 && !BIO_ctrl_pending(SSL_get_rbio(s->ssl)) && !SSL_has_pending(s->ssl)) {
+        detach_provider(s);
         return 1;
     }
-    if (SSL_get_error(s->ssl, rc) == SSL_ERROR_WANT_READ)
+    if (rc != 1 && SSL_get_error(s->ssl, rc) == SSL_ERROR_WANT_READ)
         return 0;
     gx_tls_abort(s);
     ERR_clear_error();
@@ -142,4 +181,29 @@ const char *gx_tls_cipher(const struct gx_tls *s)
 {
     return s && s->ssl && SSL_is_init_finished(s->ssl)
         ? SSL_get_cipher_name(s->ssl) : NULL;
+}
+
+int gx_tls_read_record(struct gx_tls *s, const uint8_t *wire, size_t len,
+                       uint8_t *out, size_t capacity)
+{
+    if (gx_tls_status(s) != 1)
+        return -EACCES;
+    if (!wire || !out || !capacity)
+        return -EINVAL;
+    BIO *input = SSL_get_rbio(s->ssl);
+    if (len < 5 || len > 16384 || wire[0] != 23 ||
+        len != 5 + 256u * wire[3] + wire[4] ||
+        BIO_ctrl_pending(input) || BIO_ctrl_pending(SSL_get_wbio(s->ssl)) ||
+        BIO_write(input, wire, (int)len) != (int)len)
+        goto fail;
+    size_t n = 0;
+    ERR_clear_error();
+    if (SSL_read_ex(s->ssl, out, capacity, &n) == 1 && n &&
+        !SSL_pending(s->ssl) && !BIO_ctrl_pending(input))
+        return (int)n;
+fail:
+    OPENSSL_cleanse(out, capacity);
+    gx_tls_abort(s);
+    ERR_clear_error();
+    return -EPROTO;
 }

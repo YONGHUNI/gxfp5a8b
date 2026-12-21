@@ -13,18 +13,18 @@ LG Gram 14Z990-GR5DK 내장 Goodix SPI 지문 센서를 NixOS에서 libfprint와
 - ACPI GXFP5A8B, SPI1 CS0, Mode 0, 8비트. ACPI 선언은 10 MHz이며 시험은 1 MHz에서 진행했다. GPIO 48은 상승 에지 IRQ 입력이다. GPIO 49는 출력이며 용도는 미확인이다.
 - 펌웨어 GF3268_GM168SEC_APP_20011, CPU 00 A1, 칩 ID 0x220C. Python과 C에서 MCU 리셋 및 칩 식별 성공.
 - Python에서 OTP 응답 본문 32바이트와 전송 체크섬을 확인했다. 내용이나 용도는 확인하지 않았다.
-- 센서의 첫 TLS ClientHello를 수신했다. 본문 52바이트, legacy_version 0x0303, 제안 목록 0x00AE와 0x00FF. 센서가 클라이언트이며 0x00AE는 TLS_PSK_WITH_AES_128_CBC_SHA256이다. 실제 센서에 TLS 응답을 보내지 않았다. 인증과 지문 수신은 미검증이다.
+- 센서의 첫 TLS ClientHello를 수신했다. 본문 52바이트, legacy_version 0x0303, 제안 목록 0x00AE와 0x00FF. 센서가 클라이언트이며 0x00AE는 TLS_PSK_WITH_AES_128_CBC_SHA256이다. 로컬 OpenSSL이 실측 ClientHello에서 0x00AE를 선택하고 ServerHello와 ServerHelloDone을 생성했다. 실제 센서에 TLS 응답을 보내지 않았다. 인증과 지문 수신은 미검증이다.
 
 ## 가상 환경에서만 확인한 범위
 
 - Python과 C OpenSSL 서버에서 합성 클라이언트와 TLS 1.2 인증을 시험했다. 32바이트 시험 키 길이와 Client_identity는 합성 설정이다. 실제 센서의 키 길이와 식별자는 미확인이다. 과거 언급된 592바이트 자료의 존재와 의미도 검증되지 않았다.
 - 비교 기종의 12비트 영상 구조를 참고해 합성 데이터로만 변환과 배경 보정을 시험했다. 그램의 영상 크기와 형식은 모른다.
 - libfprint 가상 장치에서 동일 합성 패턴을 5회 등록했다. 80×64 패턴은 특징점 3개로 비교기의 최소 10개에 미달해 동일 패턴도 거부됐다. 별개 256×256 대조군은 같은 패턴과 이동한 패턴을 수락하고 다른 패턴을 거부했다. 기본 임계값 40을 유지했다. 실제 지문 인증 정확도를 의미하지 않는다.
-- pytest 259개 및 하위 사례 8개, 격리된 Meson 단위 시험 7개 통과. 실기기 자동 탐지는 의도적으로 비활성화했다.
+- 공개 브랜치의 pytest 328개와 하위 사례 8개 통과. 실기기 자동 탐지는 의도적으로 비활성화했다.
 
-## Windows에서 재확인할 항목
+## Windows 조사 결과
 
-과거 기록은 Goodix Fingerprint SPI Device, 3.1.100.290, oem129.inf, Wbdi.dll, GoodixEngineAdapter.dll이다. 현재 설치 상태는 재확인해야 한다. INF 번호는 설치 환경에 따라 달라질 수 있다. 장치 상태, 공급사, 드라이버 버전, INF 파일명과 설치 섹션, 서비스, 클래스만으로 먼저 검토한다.
+Windows에서 Goodix Fingerprint SPI Device 3.1.100.290, WbdiSpi.inf, Wbdi.dll과 GoodixEngineAdapter.dll을 확인했다. 기존 페어링을 유지하는 Linux 인증 경로는 확인하지 못했다. [TLS 검토 기록](TLS_FIRST_FLIGHT.md)에 판단 근거를 정리했다.
 
 ## 비교 자료
 

@@ -8,3 +8,6 @@
  * after each advance. No IRQ management, automatic retries or device setup. */
 int gx_tls_receive(struct gx_tls *s, const struct gx_io *io);
 int gx_tls_flush(struct gx_tls *s, const struct gx_io *io, bool batch);
+/* Calls consume synchronously with one unpadded B0/B2 fragment. */
+int gx_read_tls_packet(const struct gx_io *io, void *ctx,
+                       int (*consume)(void *, const uint8_t *, size_t));

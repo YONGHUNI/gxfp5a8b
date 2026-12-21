@@ -68,6 +68,9 @@ class GoodixTlsServer:
 
         try:
             self._tls.do_handshake()
+            # This profile has no consumer for input ahead of the server flight.
+            if self._incoming.pending or self._tls.pending():
+                raise ssl.SSLError("Unexpected input after client Finished")
         except (ssl.SSLWantReadError, ssl.SSLWantWriteError):
             return False
         except ssl.SSLError:
