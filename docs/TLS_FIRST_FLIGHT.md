@@ -118,12 +118,21 @@ python3 tools/check_goodix_oem.py "$goodix" "$lenovo"
 
 [Microsoft의 ESS 확인 절차](https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/windows-hello-enhanced-sign-in-security)에 따르면 지문 ESS에는 센서 내부 매칭이 필요하다. SecureFingerprint 값 1과 구성 0 및 1은 Windows의 ESS 지원 표시다. 구성 번호를 TLS 키 슬롯 번호로 해석할 수 없다. ESS가 있어도 Linux와의 페어링 공유를 보장하지 않으며, 없어도 다른 OEM 인터페이스의 가능성은 남는다.
 
-### 선택적 Windows 대조
+### Windows 실기기 대조 결과
 
-다음에 Windows를 사용할 때 일반 PowerShell에서 [읽기 전용 스크립트](../tools/windows_pairing_info.ps1)를 검토한 뒤 전체 내용을 붙여 넣을 수 있다. 이 검사를 위해 드라이버를 설치하거나 업데이트하지 않는다. 장치 명령, 생체 인증 호출, 레지스트리 변경은 없다. 장치 경로와 해시는 출력하지 않는다.
+LG Gram 14Z990-GR5DK에서 사용자가 PowerShell 모의 시험 통과 후 [읽기 전용 스크립트](../tools/windows_pairing_info.ps1)를 실행했다. 이 검사를 위해 드라이버를 설치하거나 업데이트하지 않는다. 장치 명령, 생체 인증 호출, 레지스트리 변경은 없다. 장치 경로와 해시는 출력하지 않는다.
 
 - CatalogInfMatch는 로컬 INF와 바이트 단위로 일치하는 공개 버전이다. different는 파일 차이만 나타낸다.
 - Config0, Config1과 OtherConfigCount는 실제 설치된 구성 하위 키를 나타낸다. SecureFingerprint의 absent는 조회 성공 후 값이 없음을 뜻한다. unknown은 판정 보류다.
 - SensorMode0은 기본 구성 0에 기록된 모드다. 다른 구성이나 ESS 표시가 있다면 공개 INF와의 차이부터 검토한다. 차이가 없다면 같은 Windows 메타데이터 수집을 반복하지 않는다.
 
-실제 Windows에서 실행하지 않았다. PowerShell 7의 모의 시험은 `pwsh -NoProfile -File tests/test_windows_pairing_info.ps1`로 실행한다.
+| 항목 | Windows 실측 |
+| --- | --- |
+| CatalogInfMatch | 3.1.100.290 |
+| SecureFingerprint | absent |
+| Config0 / Config1 / OtherConfigCount | True / False / 0 |
+| SensorMode0 | 1 |
+
+이 설치에서는 공개 INF와 다른 WinBio 구성이나 ESS 지원 표시를 찾지 못했다. INF 일치만으로 설치된 모든 바이너리의 일치 여부를 판단할 수 없다. 구성 0 하나에서 센서의 TLS 키 슬롯 수를 추론할 수 없다. 이 검사는 Windows Hello 지문 대조나 Linux 센서 인증을 수행하지 않았다.
+
+PowerShell 7의 모의 시험은 `pwsh -NoProfile -File tests/test_windows_pairing_info.ps1`로 실행한다.
