@@ -136,3 +136,14 @@ LG Gram 14Z990-GR5DK에서 사용자가 PowerShell 모의 시험 통과 후 [읽
 이 설치에서는 공개 INF와 다른 WinBio 구성이나 ESS 지원 표시를 찾지 못했다. INF 일치만으로 설치된 모든 바이너리의 일치 여부를 판단할 수 없다. 구성 0 하나에서 센서의 TLS 키 슬롯 수를 추론할 수 없다. 이 검사는 Windows Hello 지문 대조나 Linux 센서 인증을 수행하지 않았다.
 
 PowerShell 7의 모의 시험은 `pwsh -NoProfile -File tests/test_windows_pairing_info.ps1`로 실행한다.
+
+## 칩 이름과 펌웨어 계열을 나눠 비교한 결과
+
+| 비교 대상 | 공통점 | 기존 페어링 보존에 관한 판단 |
+| --- | --- | --- |
+| [LG Gram 14Z990 실사용 보고](https://github.com/vietnqw/lg-gram-fingerprint-linux/issues/2) | SPI와 센서 앱 버전 | Linux 단독 환경이다. Windows 전환 후 기존 등록을 확인한 사례로 분류하지 않는다. |
+| [Goodix 55x4 Linux](https://github.com/GuNanOvO/goodix-55x4-linux) | 일부 제품에 GF3268 사용 | USB 55a4·55b4의 RTSEC 계열이다. 일부 버전에서 펌웨어 기록이 필요 없어도 최초 키 설정이나 OS 전환 시 키 변경이 발생할 수 있다. |
+| [USB 589a Linux](https://github.com/yakoshiq/libfprint-goodix-gm168) | GM168SEC 계열 | 실측 대상은 GF3206의 앱 10008이다. 우리 기기의 SPI 및 페어링 지원을 뒷받침하지 않는다. |
+| NativeTouchID의 macOS 지원표 | GM168SEC 계열과 Windows Hello 공존 목표 | USB 27c6:533c의 GF5288에서 기존 페어링을 유지한다고 설명한다. 독립적으로 재현하지 않았고 GXFP5A8B용 Linux 세션 API는 확인되지 않았다. |
+
+동일 자격 증명으로 여러 OS가 동작할 가능성과 센서가 여러 독립 자격 증명을 지원하는지는 별개다. 전자가 입증되면 이 프로젝트의 목표에 복수 슬롯이 필수인 것은 아니다. 후보 선정 시에는 현재 Windows 등록을 보존하는 지원 인터페이스, 첫 실행 및 오류 복구 시의 영구 변경 여부, OS 전환 후 기존 지문 대조 결과를 각각 확인한다.
