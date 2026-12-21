@@ -10,6 +10,7 @@
     in {
       devShells.${system}.default = pkgs.mkShell {
         LIBFPRINT_SRC = pkgs.libfprint.src;
+        LIBFPRINT_TOD_SRC = pkgs.libfprint-tod.src;
         GX_MBEDTLS_SRC = pkgs.mbedtls.src;
         nativeBuildInputs = [ pkgs.meson pkgs.ninja ];
         buildInputs = [ pkgs.glib pkgs.gusb pkgs.libgudev pkgs.pixman pkgs.cairo ];

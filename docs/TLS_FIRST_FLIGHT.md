@@ -25,3 +25,23 @@ nix develop -c python3 -m pytest -q tests/test_c_session.py tests/test_tls_inter
 ```
 
 Mbed TLS 클라이언트와 C OpenSSL 서버는 합성 자격 증명을 사용한다. GX_MBEDTLS_SRC가 없으면 독립 클라이언트 시험이 건너뛰어진다. 실기기에서 관측된 ACK 01과 03은 모두 비트 0이 설정돼 있다. 비트 1의 의미는 미확인이다.
+
+## Windows API와 Linux 드라이버 검토
+
+기존 Windows 페어링을 보존하면서 Linux 부팅 후 센서의 TLS 연결을 열 수 있는지 검토했다. Windows에서 지문을 확인할 수 있다는 사실만으로는 이 조건을 충족하지 않는다.
+
+| 후보 | 문서상 기능과 판단 |
+| --- | --- |
+| [WinBioVerify](https://learn.microsoft.com/en-us/windows/win32/api/winbio/nf-winbio-winbioverify)와 [WinBioCaptureSample](https://learn.microsoft.com/en-us/windows/win32/api/winbio/nf-winbio-winbiocapturesample) | Windows가 지문을 대조하거나 생체 샘플을 반환한다. 두 함수의 반환값에는 Linux용 센서 세션이 없다. |
+| [WinBioControlUnit](https://learn.microsoft.com/en-us/windows/win32/api/winbio/nf-winbio-winbiocontrolunit) | 제조사가 정한 작업을 어댑터에 전달한다. 명령과 버퍼의 의미는 제조사에 달려 있다. 이 모델에서 기존 페어링을 유지하는 공개 명령을 확인하지 못했다. |
+| [EngineAdapterCreateKey](https://learn.microsoft.com/en-us/windows/win32/api/winbio_adapter/nc-winbio_adapter-pibio_engine_create_key_fn) | WBF가 HMAC 키를 전달하는 콜백이다. 문서는 이전 키가 있으면 교체하도록 요구한다. 이 키를 센서 TLS PSK와 동일시할 근거도, 설치된 어댑터가 해당 콜백을 구현했다는 근거도 없다. 시험 대상에서 제외한다. |
+
+### 고정된 libfprint 소스 재검사
+
+```sh
+nix develop -c python3 tools/check_libfprint_support.py
+```
+
+libfprint 1.94.100과 1.94.9+tod1의 내장 드라이버 모두 goodixmoc의 장치 타입은 USB였다. SPI 등록 테이블에 직접 쓴 ID는 ELAN7001과 ELAN70A1이었다. GXFP5A8B, GF3268 및 GM168SEC 문자열은 두 트리의 드라이버 C 소스와 헤더에서 발견되지 않았다.
+
+도구는 소스 텍스트만 읽는다. 주석도 검색되며 매크로가 조합한 값, 런타임 탐지, 외부 TOD 모듈은 판정할 수 없다. 검색 결과가 생기면 해당 드라이버의 장치 등록, 지원 펌웨어와 최초 설정의 영구 변경 여부를 따로 검토한다. 이 검사만으로 실기기 접근을 활성화하지 않는다.
