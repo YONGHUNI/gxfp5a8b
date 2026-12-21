@@ -36,3 +36,9 @@ struct gx_session_engine {
     void (*destroy)(void *ctx);
 };
 struct gx_session *gx_session_new_engine(const struct gx_session_engine *engine, void *ctx);
+
+/* Offline Gram input, after gx_session_down(GX_SPI_GRAM). The polled B2
+ * header and the separate full mailbox read both start at address 0x3b00.
+ * The caller supplies snapshots. No device access or retries. */
+int gx_session_gram_window(struct gx_session *s, const uint8_t header[4],
+                           const uint8_t *window, size_t len);

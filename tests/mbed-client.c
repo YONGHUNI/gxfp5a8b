@@ -89,15 +89,17 @@ int peer_step(struct peer *p, const unsigned char *in, size_t n,
     return rc == 0 && p->used ? -1 : rc;
 }
 
-/* The small Mbed TLS profile may split a frame over several records. */
+/* Keep the legacy comparison frames split over multiple TLS records. */
 int peer_write(struct peer *p, const unsigned char *plain, size_t len,
-               unsigned char *out, size_t capacity)
+               unsigned char *out, size_t capacity, size_t chunk)
 {
     p->out = out;
     p->capacity = capacity;
     p->used = 0;
+    if (!chunk)
+        chunk = len;
     while (len) {
-        int n = mbedtls_ssl_write(&p->ssl, plain, len);
+        int n = mbedtls_ssl_write(&p->ssl, plain, len < chunk ? len : chunk);
         if (n <= 0 || (size_t)n > len) {
             p->out = NULL;
             return -1;

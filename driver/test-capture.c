@@ -8,17 +8,19 @@ test_preview (enum gx_layout layout)
 {
   struct gx_capture capture = {0};
   guint8 frame[sizeof capture.frame] = {0};
-  guint16 pixels[GX_PIXELS];
+  guint16 pixels[GX_GRAM_PIXELS];
+  gboolean gram = layout == GX_SPI_GRAM;
   gboolean usb = layout == GX_USB_GM168;
-  guint width = usb ? 80 : 64;
-  guint height = usb ? 64 : 80;
-  gsize size = GX_PAYLOAD + (usb ? 4 : 13);
-  guint8 *payload = frame + (usb ? 0 : 8);
+  guint width = gram ? GX_GRAM_WIDTH : (usb ? 80 : 64);
+  guint height = gram ? GX_GRAM_HEIGHT : (usb ? 64 : 80);
+  guint count = width * height;
+  gsize size = gx_frame_size (layout);
+  guint8 *payload = frame + (layout == GX_SPI_ST411 ? 8 : 0);
 
   /* All 4096 sample values occur, including both endpoints. */
-  for (guint i = 0; i < GX_PIXELS; i += 4)
+  for (guint i = 0; i < count; i += 4)
     {
-      guint8 *p = payload + i / 64 * 132 + (i % 64) / 4 * 6;
+      guint8 *p = payload + (gram ? i / 4 * 6 : i / 64 * 132 + (i % 64) / 4 * 6);
       guint a = i % 4096;
       p[0] = (a >> 8) | (((a + 1) & 15) << 4);
       p[1] = a & 255;
@@ -27,24 +29,24 @@ test_preview (enum gx_layout layout)
       p[4] = (a + 3) >> 4;
       p[5] = ((a + 2) >> 8) | (((a + 3) & 15) << 4);
     }
-  memset (frame, 0xa5, usb ? 0 : 8);
-  memset (payload + GX_PAYLOAD, 0x5a, usb ? 4 : 5);
+  memset (frame, 0xa5, payload - frame);
+  memset (payload + (gram ? count * 3 / 2 : GX_PAYLOAD), 0x5a, layout == GX_SPI_ST411 ? 5 : 4);
   g_assert_cmpint (gx_finger_down (&capture, layout), ==, 0);
   for (gsize pos = 0; pos < size; pos += 37)
     g_assert_cmpint (gx_capture_feed (&capture, frame + pos, MIN (37, size - pos)), ==, 0);
-  g_assert_cmpint (gx_capture_finish (&capture, pixels, GX_PIXELS), ==, 0);
+  g_assert_cmpint (gx_capture_finish (&capture, pixels, count), ==, 0);
   g_assert_cmpint (gx_finger_up (&capture), ==, 0);
 
   /* Preview scaling only. No claim about calibration or matching quality. */
   g_autoptr(FpImage) image = fp_image_new (width, height);
-  for (guint i = 0; i < GX_PIXELS; i++)
+  for (guint i = 0; i < count; i++)
     image->data[i] = pixels[i] >> 4;
   gsize len;
   const guint8 *data = fp_image_get_data (image, &len);
-  g_assert_cmpuint (len, ==, GX_PIXELS);
+  g_assert_cmpuint (len, ==, count);
   g_assert_cmpuint (fp_image_get_width (image), ==, width);
   g_assert_cmpuint (fp_image_get_height (image), ==, height);
-  for (guint i = 0; i < GX_PIXELS; i++)
+  for (guint i = 0; i < count; i++)
     {
       guint expected = (usb ? i % width * 64 + i / width : i) % 4096;
       g_assert_cmpuint (pixels[i], ==, expected);
@@ -158,6 +160,7 @@ main (void)
 {
   test_preview (GX_USB_GM168);
   test_preview (GX_SPI_ST411);
+  test_preview (GX_SPI_GRAM);
   if (!test_features ())
     {
       g_printerr ("Synthetic feature comparison failed\n");

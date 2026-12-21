@@ -9,7 +9,7 @@ import pytest
 
 class Capture(c.Structure):
     _fields_ = [("phase", c.c_int), ("layout", c.c_int),
-                ("used", c.c_size_t), ("frame", c.c_uint8 * 10573)]
+                ("used", c.c_size_t), ("frame", c.c_uint8 * 14260)]
 
 
 def configure_reference(dll):
@@ -98,7 +98,7 @@ def test_fail_closed(lib, frame, fault, err):
 
 def test_cancel_and_early_release(lib):
     state = Capture()
-    assert lib.gx_finger_down(state, 2) == -errno.EINVAL
+    assert lib.gx_finger_down(state, 3) == -errno.EINVAL
     assert lib.gx_capture_feed(state, b"x", 1) == -errno.EPROTO
     assert lib.gx_finger_down(state, 1) == 0
     assert lib.gx_capture_feed(state, b"x", 1) == 0
@@ -206,3 +206,49 @@ def test_contact_span_drift_and_trim_limit(lib):
     raw[1::2] = [4095] * 2560
     ref[1::2] = [0] * 2560
     assert lib.gx_contact_span(raw, ref, len(raw)) == 8190
+
+
+@pytest.mark.parametrize("fault", ["ok", "short", "extra", "small-output"])
+def test_gram_108x88(lib, fault):
+    # Row boundaries and pixel order are visible even across the old padding.
+    values = [(row * 113 + col * 29) % 4096 for row in range(88) for col in range(108)]
+    packed = bytearray()
+    for i in range(0, len(values), 4):
+        a, b, x, y = values[i:i+4]
+        packed.extend([(b % 16) * 16 + a // 256, a % 256, x % 256, b // 16,
+                       y // 16, (y % 16) * 16 + x // 256])
+    data = bytes(packed) + b"tail"
+    assert len(data) == 14260
+    state = Capture()
+    assert lib.gx_finger_down(state, 2) == 0
+    out = (c.c_uint16 * len(values))(*([0xbeef] * len(values)))
+    if fault == "short":
+        data = data[:-1]
+    if fault == "extra":
+        data += b"!"
+    assert lib.gx_capture_feed(state, data[:161], 161) == 0
+    rc = lib.gx_capture_feed(state, data[161:], len(data) - 161)
+    if fault == "extra":
+        assert rc == -errno.EMSGSIZE
+    else:
+        assert rc == 0
+        cap = 5120 if fault == "small-output" else len(out)
+        rc = lib.gx_capture_finish(state, out, cap)
+        assert rc == {"short": -errno.EMSGSIZE, "small-output": -errno.ENOSPC, "ok": 0}[fault]
+    assert list(out) == (values if fault == "ok" else [0xbeef] * len(values))
+    assert not any(state.frame)
+    assert lib.gx_finger_up(state) == 0
+
+
+def test_gram_last_rows_included_in_correction(lib):
+    n = 108 * 88
+    image = c.c_uint16 * n
+    bg = image()
+    raw = image(*([0] * 8000 + [500] * (n - 8000)))
+    ref = image()
+    assert lib.gx_reference_median(raw, bg, raw, n, ref, n) == 0
+    assert list(ref) == list(raw)
+    assert lib.gx_contact_span(raw, bg, n) == 500
+    preview = (c.c_uint8 * n)()
+    assert lib.gx_correct_preview(raw, bg, n, preview, n) == 0
+    assert bytes(preview) == bytes(8000) + b"\xff" * (n - 8000)

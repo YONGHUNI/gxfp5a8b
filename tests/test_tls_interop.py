@@ -41,7 +41,7 @@ def mbed(tmp_path_factory):
     lib = c.CDLL(str(so))
     lib.peer_new.argtypes, lib.peer_new.restype = [], c.c_void_p
     lib.peer_step.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t, c.c_void_p, c.c_size_t]
-    lib.peer_write.argtypes = lib.peer_step.argtypes
+    lib.peer_write.argtypes = [*lib.peer_step.argtypes, c.c_size_t]
     lib.peer_free.argtypes, lib.peer_free.restype = [c.c_void_p], None
     return lib
 
@@ -52,6 +52,8 @@ def mbed(tmp_path_factory):
 @pytest.mark.parametrize("backend", ["provider", "session"])
 def test_gram_profile(adapter, mbed, batch, agree, split, backend):
     api = adapter
+    api.gx_session_gram_window.argtypes = [c.c_void_p, c.c_char_p, c.c_char_p, c.c_size_t]
+    api.gx_session_gram_window.restype = c.c_int
     closed = []
     key = bytes([1 if agree else 2]) + bytes(15)
     calls = []
@@ -121,7 +123,7 @@ def test_gram_profile(adapter, mbed, batch, agree, split, backend):
         for value in (0xabc, 0x123):
             frame = bytes(8 * layout) + value.to_bytes(2, "big") + bytes(10562 + layout)
             assert api.gx_session_down(server, layout) == 0
-            n = mbed.peer_write(client, frame, len(frame), wire, len(wire))
+            n = mbed.peer_write(client, frame, len(frame), wire, len(wire), 1024)
             assert 0 < n <= len(wire)
             for start in range(0, n, 509):
                 bus.queue(packet(wire.raw[start:min(n, start + 509)], 0xb2 if start else 0xb0))
@@ -131,6 +133,41 @@ def test_gram_profile(adapter, mbed, batch, agree, split, backend):
             assert pixels[0] == value and not any(pixels[1:])
             assert api.gx_session_up(server) == 0
             assert not bus.writes and not bus.pending and not bus.mismatch
+        # Gram comparison profile: one full B2 mailbox, no per-row padding.
+        frame = bytes.fromhex("6a bc 23 45 fe d1") * (108 * 88 // 4) + b"tail"
+        for offset in (None, 13, 1400, 4109):
+            assert api.gx_session_down(server, 2) == 0
+            n = mbed.peer_write(client, frame, len(frame), wire, len(wire), 0)
+            assert n == 14325
+            mailbox = packet(wire.raw[:n], 0xb2)
+            assert len(mailbox) == 4 + 14334
+            if offset is None:
+                bus.queue(mailbox)
+                assert api.gx_session_receive(server, bus.io) == 0
+            else:
+                window = mailbox[:4] + bytes(offset - 4) + wire.raw[:n] + bytes(4109 - offset)
+                assert api.gx_session_gram_window(server, mailbox[:4], window, len(window)) == 0
+            pixels = (c.c_uint16 * (108 * 88))()
+            assert api.gx_session_finish(server, pixels, len(pixels)) == 0
+            assert list(pixels) == [0xabc, 0x456, 0x123, 0xfed] * (108 * 88 // 4)
+            assert api.gx_session_up(server) == 0
+            assert not bus.writes and not bus.pending and not bus.mismatch
+
+        # Each authenticated session ends with one rejected mailbox.
+        assert api.gx_session_down(server, 2) == 0
+        header = mailbox[:4]
+        window = bytearray(window)
+        if backend == "provider":
+            if batch:
+                window[4:9] = wire.raw[:5]  # two plausible records
+            else:
+                window.pop()  # final candidate is truncated
+        elif split:
+            header = header[:3] + bytes([header[3] ^ 1])
+        else:
+            window[-1] ^= 1  # damaged encrypted record
+        assert api.gx_session_gram_window(server, header, bytes(window), len(window)) == -errno.EPROTO
+        blocked(api, server, errno.ECANCELED)
     finally:
         api.gx_session_free(server)
         mbed.peer_free(client)

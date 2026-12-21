@@ -22,7 +22,7 @@ See the [roadmap](docs/ROADMAP.md) and [first response risk assessment](docs/TLS
 | --- | --- |
 | Physical reader | SPI at 1 MHz, GPIO 48 interrupt, GF3268_GM168SEC_APP_20011, chip 0x220C. Python checked OTP response framing and observed ClientHello. C identification reached the chip ID. |
 | Simulated transport | Python and C OpenSSL endpoints complete TLS 1.2 with synthetic credentials. Neither the test identity nor the test key size is confirmed for the reader. |
-| Synthetic images | Two comparison formats exercise decoding and contrast correction. The actual reader's image layout is unknown. |
+| Synthetic images | The [108×88 Gram profile](docs/GRAM_CAPTURE.md) and two legacy formats run offline. The physical image layout remains unverified. |
 | Virtual libfprint device | Five enrollment stages complete. The 80×64 stripe pattern has insufficient minutiae even for a self-match. A separate 256×256 control distinguishes the two test patterns. These results do not measure biometric accuracy. |
 
 See the [synthetic background calibration experiment](docs/CONTACT_CALIBRATION.md) for measured contrast under uniform drift and its limitations.
