@@ -34,3 +34,14 @@ int gx_correct_preview(const uint16_t *raw, const uint16_t *background,
 int gx_correct_bounded(const uint16_t *raw, const uint16_t *background,
                        size_t count, uint8_t *out, size_t capacity,
                        unsigned max_error);
+
+/* Offline only. Three independently acquired empty frames of one layout.
+ * Caller owns the reference, must clear it on session end and must not
+ * overlap output with inputs. Errors leave output untouched. */
+int gx_reference_median(const uint16_t *a, const uint16_t *b, const uint16_t *c,
+                        size_t count, uint16_t *out, size_t capacity);
+
+/* Return the span of signed raw-reference differences after trimming 10%
+ * per tail, in 12-bit counts (0..8190), or negative errno. This measures
+ * spatial variation, not identity or liveness. No device threshold implied. */
+int gx_contact_span(const uint16_t *raw, const uint16_t *reference, size_t count);
